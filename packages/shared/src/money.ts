@@ -63,9 +63,9 @@ export function calculateFeeKobo(subtotalKobo: number, rule: FeeRule): number {
 }
 
 /**
- * Parse a naira amount typed by a human ("1500", "1,500.50", 1500.5) into kobo
- * WITHOUT floating-point multiplication. `Math.round(1.005 * 100)` is 100, not 101;
- * this returns 101. Returns `null` for anything that is not a valid amount
+ * Parse a naira amount typed by a human ("1500", "1,500.50", 19.99) into kobo
+ * WITHOUT floating-point multiplication. `19.99 * 100` is `1998.9999999999998`;
+ * this returns `1999`. Returns `null` for anything that is not a valid amount
  * (negative, more than 2 decimals, NaN, empty).
  */
 export function nairaToKobo(input: string | number): number | null {

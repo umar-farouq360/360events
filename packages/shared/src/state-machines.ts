@@ -39,7 +39,8 @@ export const EVENT_TRANSITIONS: TransitionMap<EventStatus> = {
   draft: ['pending_review'],
   pending_review: ['approved', 'changes_requested', 'rejected'],
   changes_requested: ['pending_review'],
-  approved: ['published'],
+  // EXTENSION: DEC-021 lets an organizer cancel a 0-sales event directly without publishing it first.
+  approved: ['published', 'cancelled'],
   published: ['suspended', 'cancelled', 'completed'],
   suspended: ['published', 'cancelled'],
   completed: [],

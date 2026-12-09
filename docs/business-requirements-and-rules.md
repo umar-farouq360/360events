@@ -6,7 +6,7 @@
 **Product type:** Online event discovery, ticket sales, and event-management platform  
 **Initial market:** Nigeria  
 **Primary currency:** Nigerian Naira (NGN)  
-**Backend direction:** Express.js, TypeScript, PostgreSQL, and Drizzle ORM  
+**Backend direction:** Fastify, TypeScript, PostgreSQL, Drizzle ORM, and pg-boss  
 **Frontend direction:** React, TypeScript, and Vite  
 
 ---

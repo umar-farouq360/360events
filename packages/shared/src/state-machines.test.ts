@@ -56,6 +56,7 @@ describe('business-rule spot checks (§21)', () => {
 
   it('event: cancelled is terminal and is not just a suspension', () => {
     expect(isTerminal(EVENT_TRANSITIONS, 'cancelled')).toBe(true);
+    expect(canTransition(EVENT_TRANSITIONS, 'approved', 'cancelled')).toBe(true);
     expect(canTransition(EVENT_TRANSITIONS, 'cancelled', 'suspended')).toBe(false);
     expect(canTransition(EVENT_TRANSITIONS, 'suspended', 'published')).toBe(true);
   });
