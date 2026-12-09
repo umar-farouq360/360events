@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796827925908,
+      "tag": "0000_keen_eternals",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796845522883,
+      "tag": "0001_append_only_and_ledger_balance",
+      "breakpoints": true
+    }
+  ]
+}

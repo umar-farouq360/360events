@@ -142,3 +142,6 @@ export type SupportCaseStatus = (typeof SUPPORT_CASE_STATUSES)[number];
 
 export const OTP_PURPOSES = ['verify_email', 'reset_password'] as const;
 export type OtpPurpose = (typeof OTP_PURPOSES)[number];
+
+export const WEBHOOK_EVENT_STATUSES = ['received', 'processed', 'failed', 'ignored'] as const;
+export type WebhookEventStatus = (typeof WEBHOOK_EVENT_STATUSES)[number];
