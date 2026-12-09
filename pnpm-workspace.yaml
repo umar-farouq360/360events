@@ -1,0 +1,18 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# Single source of truth for dependency versions shared across packages.
+# Packages reference these as "catalog:" in their package.json.
+catalog:
+  typescript: ^7.0.2
+  vitest: ^5.1.2
+  zod: ^4.6.7
+  tsx: ^4.21.0
+  tsup: ^9.0.0
+  '@types/node': ^22.14.0
+
+# pnpm 10 blocks dependency install scripts unless allow-listed.
+# esbuild (used by tsx/tsup) runs a postinstall binary check.
+onlyBuiltDependencies:
+  - esbuild

@@ -1,0 +1,25 @@
+{
+  "name": "360events",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.12.0",
+    "pnpm": ">=10"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @360events/web --filter @360events/api dev",
+    "dev:web": "pnpm --filter @360events/web dev",
+    "dev:api": "pnpm --filter @360events/api dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:generate": "pnpm --filter @360events/api db:generate",
+    "db:migrate": "pnpm --filter @360events/api db:migrate",
+    "db:seed": "pnpm --filter @360events/api db:seed",
+    "clean": "pnpm -r --parallel exec rm -rf dist coverage"
+  }
+}
