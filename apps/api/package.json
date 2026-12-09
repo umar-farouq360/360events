@@ -9,16 +9,22 @@
     "start": "node dist/index.js",
     "lint": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "db:generate": "node -e \"console.error('db:generate is added in Phase 2');process.exit(1)\"",
-    "db:migrate": "node -e \"console.error('db:migrate is added in Phase 2');process.exit(1)\"",
-    "db:seed": "node -e \"console.error('db:seed is added in Phase 2');process.exit(1)\""
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:seed": "tsx src/db/seed.ts"
   },
   "dependencies": {
     "@360events/shared": "workspace:*",
+    "@node-rs/argon2": "catalog:",
+    "dotenv": "catalog:",
+    "drizzle-orm": "catalog:",
+    "pg": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "drizzle-kit": "catalog:",
     "tsup": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
