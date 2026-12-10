@@ -15,6 +15,13 @@
       "when": 1796845522883,
       "tag": "0001_append_only_and_ledger_balance",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796858390586,
+      "tag": "0002_totp_replay_guard",
+      "breakpoints": true
     }
   ]
 }

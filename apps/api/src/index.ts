@@ -1,12 +1,26 @@
-/**
- * Phase 1 placeholder. The Fastify server factory, plugins and worker arrive in Phase 3.
- * This file exists so `pnpm dev`, `pnpm build` and the workspace wiring can be verified now.
- */
-import { DEFAULT_PER_ORDER_LIMIT, calculateFeeKobo, formatNaira } from '@360events/shared';
+import { buildApp } from './app';
+import { loadConfig } from './config';
+import { closeDb, db } from './db';
+import { createProviders } from './providers';
 
-const feeKobo = calculateFeeKobo(1_000_000, { percentageBasisPoints: 500, fixedKobo: 0 });
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const bootLog = { info: (obj: Record<string, unknown>, msg: string) => console.log(msg, obj) };
+  const app = await buildApp({ config, db, providers: createProviders(config, bootLog) });
 
-console.log(
-  `[360events/api] workspace OK. Shared package linked: 5% fee on ${formatNaira(1_000_000)} = ${formatNaira(feeKobo)} ` +
-    `(max ${DEFAULT_PER_ORDER_LIMIT} tickets/order). Server arrives in Phase 3.`,
-);
+  const shutdown = async (signal: string): Promise<void> => {
+    app.log.info({ signal }, 'shutting down');
+    await app.close();
+    await closeDb();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+
+  await app.listen({ port: config.port, host: '0.0.0.0' });
+}
+
+main().catch((error: unknown) => {
+  console.error('[360events/api] failed to start:', error);
+  process.exit(1);
+});

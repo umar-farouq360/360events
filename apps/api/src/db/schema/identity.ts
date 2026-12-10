@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, index, integer, pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, index, integer, pgTable, text, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, timestamptz } from './columns';
 import {
   adminPermissionEnum,
@@ -30,6 +30,8 @@ export const users = pgTable(
     totpEnabled: boolean('totp_enabled').notNull().default(false),
     /** AES-GCM ciphertext (Phase 3). Never store the raw TOTP secret. */
     totpSecretEnc: text('totp_secret_enc'),
+    /** Highest TOTP time-step already accepted. Blocks replay of a code within its validity window. */
+    totpLastUsedStep: bigint('totp_last_used_step', { mode: 'number' }),
     organizerStatus: organizerStatusEnum('organizer_status').notNull().default('none'),
     /** NDPR anonymisation marker (DEC-015). The row is kept so ledger/ticket FKs stay valid. */
     anonymizedAt: timestamptz('anonymized_at'),
