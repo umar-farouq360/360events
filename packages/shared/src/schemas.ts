@@ -101,6 +101,16 @@ export const accountDeleteSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
+/** Password re-entry before starting TOTP enrolment (POST /auth/totp/setup). */
+export const reauthSchema = z.object({
+  password: z.string().min(1).max(128),
+});
+
+/** First authenticator code, proving the user scanned the secret (POST /auth/totp/enable). */
+export const totpEnableSchema = z.object({
+  code: totpCodeSchema,
+});
+
 /* ───────────── orders ───────────── */
 
 export const orderItemInputSchema = z.object({

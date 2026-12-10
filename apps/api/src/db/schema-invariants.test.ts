@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getTableName, is, sql } from 'drizzle-orm';
-import { PgTable } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   ADMIN_PERMISSIONS,
@@ -13,6 +12,7 @@ import {
 import { createDb, type DbHandle } from './client';
 import { getTestDatabaseUrl } from './env';
 import { runSeed } from './seed';
+import { truncateAll } from '../testing/db';
 import * as schema from './schema';
 
 let handle: DbHandle;
@@ -25,18 +25,8 @@ afterAll(async () => {
   await handle.pool.end();
 });
 
-function isPgTable(value: unknown): value is PgTable {
-  return is(value, PgTable);
-}
-
-const allTableNames = Object.values(schema as Record<string, unknown>)
-  .filter(isPgTable)
-  .map((table) => getTableName(table));
-
 beforeEach(async () => {
-  // TRUNCATE is not blocked by the append-only triggers, so it can reset the append-only tables.
-  const list = allTableNames.map((name) => `"${name}"`).join(', ');
-  await handle.db.execute(sql.raw(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`));
+  await truncateAll(handle.db);
 });
 
 /** Drizzle wraps driver errors; the PostgreSQL error (code, constraint) is on `cause`. */

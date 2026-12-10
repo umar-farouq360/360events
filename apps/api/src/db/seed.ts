@@ -4,9 +4,9 @@
  * Refuses to run in production.
  */
 import { pathToFileURL } from 'node:url';
-import { hash } from '@node-rs/argon2';
 import { count, eq, inArray } from 'drizzle-orm';
 import { ADMIN_PERMISSIONS, normalizeEmail } from '@360events/shared';
+import { hashPassword } from '../lib/password';
 import { createDb, type Database } from './client';
 import { getDatabaseUrl } from './env';
 import {
@@ -139,8 +139,8 @@ async function insertUsers(db: Database, password: string): Promise<number> {
   const missing = candidates.filter((u) => !existingEmails.has(u.email));
   if (missing.length === 0) return 0;
 
-  // Argon2id is the @node-rs/argon2 default algorithm (same hasher Phase 3 auth will use).
-  const passwordHash = await hash(password);
+  // Same Argon2id parameters the login endpoint verifies against.
+  const passwordHash = await hashPassword(password);
   const inserted = await db
     .insert(users)
     .values(missing.map((u) => ({ ...u, passwordHash })))
