@@ -3,7 +3,7 @@ import type { Database } from '../db/client';
 import { auditLogs } from '../db/schema';
 
 /** Either the root database or a transaction handle, so audit rows commit with the change they describe. */
-export type DbExecutor = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
+export type DbExecutor = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
 
 export interface RequestContext {
   ip: string;

@@ -23,7 +23,8 @@ pnpm workspace monorepo:
 pnpm install
 cp .env.example .env          # fill in secrets as the phases need them
 pnpm db:up                    # PostgreSQL 16 on :5432 (+ a separate test database)
-pnpm dev                      # web on :3000, api on :4000 (api is a placeholder until Phase 3)
+pnpm dev                      # web on :3000, api on :4000
+pnpm --filter @360events/api dev:worker   # background jobs (refunds, payouts, emails, reservation expiry)
 ```
 
 ## Scripts (run from the repo root)
@@ -35,7 +36,8 @@ pnpm dev                      # web on :3000, api on :4000 (api is a placeholder
 | `pnpm lint` | typecheck every package (`tsc --noEmit`) |
 | `pnpm test` | run every package's tests |
 | `pnpm db:up` / `db:down` | start / stop local PostgreSQL |
-| `pnpm db:generate` / `db:migrate` / `db:seed` | Drizzle (arrive in Phase 2) |
+| `pnpm db:generate` / `db:migrate` / `db:seed` | Drizzle |
+| `pnpm --filter @360events/api dev:worker` | pg-boss worker: send-email, process-refund, disburse-payout, expire-reservation, sla-monitor, paystack-reconcile. Run it next to the API; in production it is its own service (`start:worker`). |
 
 ## Shared package
 

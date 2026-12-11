@@ -9,6 +9,7 @@ const productionEnv = {
   CORS_ORIGIN: 'https://360events.ng, https://www.360events.ng/',
   SESSION_SECRET: strong('session'),
   ENCRYPTION_KEY: strong('encryption'),
+  QR_SIGNING_SECRET: strong('qrsigning'),
   PAYSTACK_SECRET_KEY: 'sk_live_realvalue',
   R2_ACCOUNT_ID: 'acct',
   R2_ACCESS_KEY_ID: 'akid',
@@ -52,6 +53,7 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...productionEnv, SESSION_SECRET: 'replace-with-at-least-32-byte-random-hex-secret' })).toThrow(/SESSION_SECRET/);
     expect(() => loadConfig({ ...productionEnv, ENCRYPTION_KEY: 'too-short' })).toThrow(/ENCRYPTION_KEY/);
     expect(() => loadConfig({ ...productionEnv, ENCRYPTION_KEY: productionEnv.SESSION_SECRET })).toThrow(/different/);
+    expect(() => loadConfig({ ...productionEnv, QR_SIGNING_SECRET: undefined })).toThrow(/QR_SIGNING_SECRET/);
     expect(() => loadConfig({ ...productionEnv, PAYSTACK_SECRET_KEY: 'sk_test_replace_me' })).toThrow(/PAYSTACK_SECRET_KEY/);
     expect(() => loadConfig({ ...productionEnv, RESEND_API_KEY: undefined })).toThrow(/RESEND_API_KEY/);
   });

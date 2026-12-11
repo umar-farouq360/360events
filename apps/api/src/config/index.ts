@@ -4,6 +4,7 @@ import { deriveKey } from '../lib/crypto';
 const PLACEHOLDER = /replace[-_]?(with|me)|changeme/i;
 
 const DEV_SESSION_SECRET = 'dev-only-insecure-session-secret-do-not-use-in-production';
+const DEV_QR_SECRET = 'dev-only-insecure-qr-signing-secret-do-not-use-in-production';
 const DEV_ENCRYPTION_KEY = 'dev-only-insecure-encryption-key-do-not-use-in-production';
 
 const emptyToUndefined = (value: unknown): unknown => (value === '' ? undefined : value);
@@ -18,6 +19,7 @@ const rawEnvSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
   SESSION_SECRET: optionalString,
   ENCRYPTION_KEY: optionalString,
+  QR_SIGNING_SECRET: optionalString,
   PAYSTACK_SECRET_KEY: optionalString,
   PAYSTACK_WEBHOOK_SECRET: optionalString,
   PAYSTACK_BASE_URL: z.url().default('https://api.paystack.co'),
@@ -73,6 +75,8 @@ export interface AppConfig {
     hmac: Buffer;
     /** AES-256-GCM key for TOTP secrets and NINs at rest. */
     encryption: Buffer;
+    /** HMAC key that signs ticket QR credentials. Rotating it invalidates every issued ticket. */
+    qr: Buffer;
   };
   session: { cookieName: string; ttlMs: number; secureCookie: boolean };
   rateLimit: RateLimitConfig;
@@ -107,8 +111,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const sessionSecret = requireInProduction('SESSION_SECRET', raw.SESSION_SECRET, 32) ?? DEV_SESSION_SECRET;
   const encryptionKey = requireInProduction('ENCRYPTION_KEY', raw.ENCRYPTION_KEY, 32) ?? DEV_ENCRYPTION_KEY;
-  if (isProduction && sessionSecret === encryptionKey) {
-    problems.push('SESSION_SECRET and ENCRYPTION_KEY must be different values');
+  const qrSecret = requireInProduction('QR_SIGNING_SECRET', raw.QR_SIGNING_SECRET, 32) ?? DEV_QR_SECRET;
+  if (isProduction && new Set([sessionSecret, encryptionKey, qrSecret]).size < 3) {
+    problems.push('SESSION_SECRET, ENCRYPTION_KEY and QR_SIGNING_SECRET must all be different values');
   }
 
   const paystackSecret = requireInProduction('PAYSTACK_SECRET_KEY', raw.PAYSTACK_SECRET_KEY);
@@ -162,6 +167,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     keys: {
       hmac: deriveKey(sessionSecret, 'hmac-v1'),
       encryption: deriveKey(encryptionKey, 'aes-gcm-v1'),
+      qr: deriveKey(qrSecret, 'qr-v1'),
     },
     session: {
       cookieName: 'sid_360events',

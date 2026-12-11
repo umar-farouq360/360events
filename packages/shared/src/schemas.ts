@@ -226,7 +226,14 @@ export const createEventSchema = eventFields.refine(endAfterStart, {
 });
 
 /** PATCH /organizer/events/:id while the event is a draft. Which fields stay editable after approval is a service rule (§7.4). */
-export const updateEventDraftSchema = eventFields.partial().refine(endAfterStart, {
+export const updateEventDraftSchema = eventFields
+  .partial()
+  // Zod keeps `.default()` values inside `.partial()`, which would silently reset omitted fields on every PATCH.
+  .extend({
+    faq: z.string().trim().max(5000).optional(),
+    timezone: ianaTimeZoneSchema.optional(),
+  })
+  .refine(endAfterStart, {
   message: 'Event must end after it starts',
   path: ['endAt'],
 });

@@ -3,7 +3,10 @@ import { loadConfig, type AppConfig } from '../config';
 import { createDb, type DbHandle } from '../db/client';
 import { getTestDatabaseUrl } from '../db/env';
 import { buildApp, type BuildAppDeps } from '../app';
+import { InMemoryQueue } from '../jobs/queue';
+import type { Providers } from '../providers';
 import { createProviders } from '../providers';
+import { FakePaymentProvider, FakeStorageProvider } from './fakes';
 import { MemoryEmailProvider } from './email';
 import { truncateAll } from './db';
 
@@ -29,6 +32,9 @@ export function createClock(start = Date.now()): TestClock {
 export interface TestContext {
   app: FastifyInstance;
   email: MemoryEmailProvider;
+  queue: InMemoryQueue;
+  payments: FakePaymentProvider;
+  providers: Providers;
   clock: TestClock;
   handle: DbHandle;
   config: AppConfig;
@@ -54,11 +60,15 @@ export async function createTestContext(
   const config = testConfig(options.config);
   const email = new MemoryEmailProvider();
   const clock = createClock();
+  const queue = new InMemoryQueue();
+  const payments = new FakePaymentProvider();
   const baseProviders = createProviders(config, { info: () => undefined });
+  const providers: Providers = { ...baseProviders, email, payments, storage: new FakeStorageProvider() };
   const app = await buildApp({
     config,
     db: handle.db,
-    providers: { ...baseProviders, email },
+    providers,
+    queue,
     now: clock.now,
     ...options.deps,
   });
@@ -67,6 +77,9 @@ export async function createTestContext(
   return {
     app,
     email,
+    queue,
+    payments,
+    providers,
     clock,
     handle,
     config,

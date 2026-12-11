@@ -12,7 +12,7 @@ import {
 } from './enums';
 import { events } from './events';
 import { users } from './identity';
-import { orders } from './orders';
+import { orders, paymentAttempts } from './orders';
 
 export const refunds = pgTable(
   'refunds',
@@ -31,6 +31,8 @@ export const refunds = pgTable(
     ticketAmountKobo: kobo('ticket_amount_kobo').notNull(),
     feeAmountKobo: kobo('fee_amount_kobo').notNull(),
     totalRefundKobo: kobo('total_refund_kobo').notNull(),
+    /** The payment this refund gives back. Refunds must hit exactly this Paystack transaction, never another. */
+    paymentAttemptId: uuid('payment_attempt_id').references(() => paymentAttempts.id),
     status: refundStatusEnum('status').notNull().default('requested'),
     providerRef: text('provider_ref'),
     note: text('note').notNull().default(''),
