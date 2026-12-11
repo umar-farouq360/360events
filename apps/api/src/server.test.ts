@@ -83,7 +83,8 @@ describe('server core', () => {
 
     it('exempts the Paystack webhook path (HMAC-authenticated, no browser Origin) but nothing else under /webhooks', async () => {
       const webhook = await ctx.app.inject({ method: 'POST', url: '/api/v1/webhooks/paystack', payload: {} });
-      expect(webhook.statusCode).toBe(404); // passed the Origin check; the route itself arrives in Phase 4
+      expect(webhook.statusCode).toBe(401); // got past the Origin check and was rejected for its missing HMAC signature
+      expect(webhook.json<{ error: { code: string } }>().error.code).toBe('INVALID_SIGNATURE');
       const other = await ctx.app.inject({ method: 'POST', url: '/api/v1/webhooks/other', payload: {} });
       expect(other.statusCode).toBe(403);
     });

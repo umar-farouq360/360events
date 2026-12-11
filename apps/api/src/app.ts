@@ -15,6 +15,15 @@ import { AuthService } from './modules/auth/auth.service';
 import { authRoutes } from './modules/auth/auth.routes';
 import { SessionService } from './modules/auth/sessions';
 import { registerAuth } from './plugins/auth';
+import type { JobQueue } from './jobs/queue';
+import { Notifier } from './modules/notifications/notifier';
+import { financeRoutes } from './modules/finance/finance.routes';
+import { ordersRoutes } from './modules/orders/orders.routes';
+import { scannerRoutes } from './modules/tickets/scanner.routes';
+import { webhookRoutes } from './modules/payments/webhook.routes';
+import { eventsRoutes } from './modules/events/events.routes';
+import { organizersRoutes } from './modules/organizers/organizers.routes';
+import { createServices } from './services';
 import { registerErrorHandling } from './plugins/errors';
 import { registerSecurity } from './plugins/security';
 import type { Providers } from './providers';
@@ -24,6 +33,8 @@ export interface BuildAppDeps {
   config: AppConfig;
   db: Database;
   providers: Providers;
+  /** Durable job queue (pg-boss in production, in-memory in tests). */
+  queue: JobQueue;
   /** Injectable clock (ms since epoch). Tests use it to jump past OTP expiry and TOTP steps. */
   now?: () => number;
   /** Optional Fastify logger stream (tests use it to inspect redaction). */
@@ -37,7 +48,7 @@ export interface BuildAppDeps {
  * can register more module routes on the same instance before `ready()`.
  */
 export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
-  const { config, db, providers } = deps;
+  const { config, db, providers, queue } = deps;
   const now = deps.now ?? Date.now;
 
   const logger = {
@@ -88,7 +99,23 @@ export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
     }
   });
 
+  const services = createServices({
+    db,
+    config,
+    providers,
+    queue,
+    notifier: new Notifier(queue),
+    now,
+    logger: app.log,
+  });
+
   await app.register(authRoutes({ config, auth, sessions }), { prefix: '/api/v1/auth' });
+  await app.register(organizersRoutes(services.organizers, { resolveMax: config.rateLimit.authMax * 2, windowMs: config.rateLimit.windowMs }), { prefix: '/api/v1' });
+  await app.register(eventsRoutes(services.events), { prefix: '/api/v1' });
+  await app.register(ordersRoutes(services.orders, services.payments, services.tickets, { payMax: config.rateLimit.authMax, windowMs: config.rateLimit.windowMs }), { prefix: '/api/v1' });
+  await app.register(scannerRoutes(services.scanner, { authMax: config.rateLimit.authMax, windowMs: config.rateLimit.windowMs }), { prefix: '/api/v1' });
+  await app.register(financeRoutes(services), { prefix: '/api/v1' });
+  await app.register(webhookRoutes(services.payments), { prefix: '/api/v1' });
 
   return app;
 }

@@ -10,6 +10,7 @@ import {
   registerSchema,
   reviewEventSchema,
   scannerCheckInSchema,
+  updateEventDraftSchema,
 } from './schemas';
 
 const validOrder = {
@@ -174,5 +175,20 @@ describe('scanner schemas', () => {
   it('check-in takes only the credential code; event comes from the scanner token', () => {
     const parsed = scannerCheckInSchema.parse({ code: ' 360-ABC-1234-XYZ12 ', eventId: 'evt-9' });
     expect(parsed).toEqual({ code: '360-ABC-1234-XYZ12' });
+  });
+});
+
+describe('updateEventDraftSchema (PATCH)', () => {
+  it('does not invent values for omitted fields: a PATCH with only a title must not reset faq or timezone', () => {
+    const parsed = updateEventDraftSchema.parse({ title: 'Renamed event' });
+    expect(parsed).toEqual({ title: 'Renamed event' });
+    expect('faq' in parsed).toBe(false);
+    expect('timezone' in parsed).toBe(false);
+  });
+
+  it('still validates the fields that are present', () => {
+    expect(updateEventDraftSchema.safeParse({ faq: 'x'.repeat(5001) }).success).toBe(false);
+    expect(updateEventDraftSchema.safeParse({ timezone: 'Not/AZone' }).success).toBe(false);
+    expect(updateEventDraftSchema.safeParse({ startAt: '2030-01-02T00:00:00Z', endAt: '2030-01-01T00:00:00Z' }).success).toBe(false);
   });
 });
