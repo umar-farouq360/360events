@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@360events/shared": "workspace:*",
+    "@tanstack/react-query": "^5.108.7",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "qrcode": "^1.5.4",
