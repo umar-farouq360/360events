@@ -22,7 +22,7 @@ pnpm workspace monorepo:
 ```bash
 pnpm install
 cp .env.example .env          # fill in secrets as the phases need them
-pnpm db:up                    # PostgreSQL 16 on :5432 (+ a separate test database)
+pnpm db:up                    # PostgreSQL 16 on :5433 (+ a separate test database)
 pnpm dev                      # web on :3000, api on :4000
 pnpm --filter @360events/api dev:worker   # background jobs (refunds, payouts, emails, reservation expiry)
 ```
