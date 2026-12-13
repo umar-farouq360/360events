@@ -1,0 +1,13 @@
+:{$PORT:8080} {
+	# One origin for browser and API, so the SameSite=Lax session cookie is sent.
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM} {
+			header_up X-Forwarded-For {http.request.header.X-Real-IP}
+		}
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -1,0 +1,8 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "deploy/api.Dockerfile"
+
+[deploy]
+restartPolicyType = "ON_FAILURE"
+preDeployCommand = "pnpm db:migrate"
+healthcheckPath = "/healthz"
