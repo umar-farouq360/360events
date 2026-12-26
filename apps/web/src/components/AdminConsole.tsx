@@ -14,7 +14,16 @@ import {
 import { usePlatform } from '../services/platformStore';
 import { useCurrentUser } from '../api/auth';
 import { errorText } from '../api/client';
-import { useOrganizerApplications, useReviewApplication } from '../api/admin';
+import {
+  useAdminEvents,
+  useApproveCancellation,
+  useEventStepUpAction,
+  useOrganizerApplications,
+  usePendingChangeRequests,
+  useReviewApplication,
+  useReviewEvent,
+  useReviewReschedule,
+} from '../api/admin';
 import { formatDateTime, formatNaira } from '../lib/money';
 import { SupportCaseStatus } from '../types/domain';
 
@@ -37,12 +46,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
     state,
     activeFeeConfig,
     activeSettlementConfig,
-    adminReviewEvent,
-    adminSuspendEvent,
-    adminReinstateEvent,
-    adminCancelEvent,
-    adminApproveReschedule,
-    adminApproveCancellationRequest,
     adminProcessDiscretionaryRefund,
     adminConfirmStalledRefund,
     adminApprovePayout,
@@ -56,6 +59,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
   const isAdmin = currentUser?.roles.includes('admin') === true;
   const applications = useOrganizerApplications(isAdmin).data ?? [];
   const reviewApplication = useReviewApplication();
+  const adminEvents = useAdminEvents(isAdmin).data ?? [];
+  const pendingRequests = usePendingChangeRequests(isAdmin).data ?? [];
+  const reviewEvent = useReviewEvent();
+  const reviewReschedule = useReviewReschedule();
+  const stepUpAction = useEventStepUpAction();
+  const approveCancellation = useApproveCancellation();
   const [reviewNote, setReviewNote] = useState('');
 
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -150,6 +159,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
     } catch (error: unknown) {
       setFeedback({ ok: false, text: errorText(error) });
     }
+  };
+
+  const report = async (work: () => Promise<unknown>, success: string): Promise<boolean> => {
+    try {
+      await work();
+      setFeedback({ ok: true, text: success });
+      return true;
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+      return false;
+    }
+  };
+
+  /** Runs a password + authenticator-code action and closes the prompt only when the server accepts it. */
+  const runStepUp = async (work: () => Promise<unknown>, success: string): Promise<void> => {
+    if (await report(work, success)) setMfaPrompt(null);
   };
 
   const openStepUp = (
@@ -378,13 +403,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
 
         {tab === 'events' && (
           <div className="space-y-6">
-            {state.changeRequests.filter((r) => r.status === 'pending').length > 0 && (
+            {pendingRequests.length > 0 && (
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-3">
                 <h2 className="font-display font-bold text-[#161513]">Pending Reschedule &amp; Cancellation Requests</h2>
-                {state.changeRequests
-                  .filter((r) => r.status === 'pending')
+                {pendingRequests
                   .map((req) => {
-                    const ev = state.events.find((e) => e.id === req.eventId);
+                    const ev = adminEvents.find((e) => e.id === req.eventId);
                     return (
                       <div
                         key={req.id}
@@ -406,8 +430,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminApproveReschedule(req.id, true, 'Approved reschedule');
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewReschedule.mutateAsync({ eventId: req.eventId, requestId: req.id, approve: true, note: reviewNote.trim() || 'Approved reschedule request.' }), 'Reschedule approved.');
                                 }}
                                 className="px-3 py-1.5 text-xs font-semibold bg-[#15803D] text-white rounded cursor-pointer"
                               >
@@ -416,8 +439,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminApproveReschedule(req.id, false, 'Rejected reschedule');
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewReschedule.mutateAsync({ eventId: req.eventId, requestId: req.id, approve: false, note: reviewNote.trim() || 'Rejected reschedule request.' }), 'Reschedule rejected.');
                                 }}
                                 className="px-3 py-1.5 text-xs font-semibold border border-[#E6E2DC] rounded cursor-pointer"
                               >
@@ -431,11 +453,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                 openStepUp(
                                   'Approve Event Cancellation & Refunds',
                                   'Requires TOTP MFA + password re-entry. All issued tickets will be revoked and customer ticket refunds triggered.',
-                                  false,
-                                  (pw, totp) => {
-                                    const r = adminApproveCancellationRequest(req.id, true, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                  true,
+                                  (pw, totp, reason) => {
+                                    void runStepUp(() => approveCancellation.mutateAsync({ eventId: req.eventId, requestId: req.id, stepUp: { password: pw, totpCode: totp, reason } }), 'Cancellation approved. Refunds are queued.');
                                   }
                                 )
                               }
@@ -463,7 +483,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6E2DC]">
-                    {state.events.map((ev) => (
+                    {adminEvents.map((ev) => (
                       <tr key={ev.id}>
                         <td className="py-3.5 px-4">
                           <div className="font-semibold text-[#161513]">{ev.title}</div>
@@ -481,12 +501,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminReviewEvent(
-                                    ev.id,
-                                    'approved',
-                                    'Approved for organizer publication.'
-                                  );
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewEvent.mutateAsync({ id: ev.id, decision: 'approved', note: reviewNote.trim() || 'Approved for organizer publication.' }), 'Decision recorded.');
                                 }}
                                 className="px-2.5 py-1 text-xs font-semibold bg-[#15803D] text-white rounded cursor-pointer"
                               >
@@ -495,12 +510,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminReviewEvent(
-                                    ev.id,
-                                    'changes_requested',
-                                    'Clarify venue entry gates.'
-                                  );
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewEvent.mutateAsync({ id: ev.id, decision: 'changes_requested', note: reviewNote.trim() || 'Clarify venue entry gates.' }), 'Decision recorded.');
                                 }}
                                 className="px-2.5 py-1 text-xs font-semibold border border-[#E6E2DC] rounded cursor-pointer"
                               >
@@ -509,12 +519,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminReviewEvent(
-                                    ev.id,
-                                    'rejected',
-                                    'Prohibited listing category.'
-                                  );
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewEvent.mutateAsync({ id: ev.id, decision: 'rejected', note: reviewNote.trim() || 'Prohibited listing category.' }), 'Decision recorded.');
                                 }}
                                 className="px-2.5 py-1 text-xs font-semibold text-[#B91C1C] border border-[#FECACA] rounded cursor-pointer"
                               >
@@ -531,9 +536,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                   'Suspension immediately halts new ticket reservations and requires a mandatory audit reason + TOTP MFA.',
                                   true,
                                   (pw, totp, reason) => {
-                                    const r = adminSuspendEvent(ev.id, reason, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                    void runStepUp(() => stepUpAction.mutateAsync({ id: ev.id, action: 'suspend', stepUp: { password: pw, totpCode: totp, reason } }), 'Event suspended.');
                                   }
                                 )
                               }
@@ -552,9 +555,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                     'Reinstates public ticket sales after compliance review.',
                                     true,
                                     (pw, totp, reason) => {
-                                      const r = adminReinstateEvent(ev.id, reason, pw, totp);
-                                      setFeedback({ ok: r.ok, text: r.message });
-                                      if (r.ok) setMfaPrompt(null);
+                                      void runStepUp(() => stepUpAction.mutateAsync({ id: ev.id, action: 'reinstate', stepUp: { password: pw, totpCode: totp, reason } }), 'Event reinstated.');
                                     }
                                   )
                                 }
@@ -570,9 +571,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                     'Permanently cancels event, revokes tickets, and triggers customer refunds.',
                                     true,
                                     (pw, totp, reason) => {
-                                      const r = adminCancelEvent(ev.id, reason, pw, totp);
-                                      setFeedback({ ok: r.ok, text: r.message });
-                                      if (r.ok) setMfaPrompt(null);
+                                      void runStepUp(() => stepUpAction.mutateAsync({ id: ev.id, action: 'cancel', stepUp: { password: pw, totpCode: totp, reason } }), 'Event cancelled. Refunds are queued.');
                                     }
                                   )
                                 }
