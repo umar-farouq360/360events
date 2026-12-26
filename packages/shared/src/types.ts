@@ -341,3 +341,15 @@ export interface TicketView {
   qrPayload: string;
   event: { title: string; startAt: string; endAt: string; venue: string; city: string; timezone: string; status: string };
 }
+
+/** Per-event money totals, read from the ledger. */
+export interface EventFinancials {
+  eventId: string;
+  grossSalesKobo: number;
+  platformFeesKobo: number;
+  refundsDeductedKobo: number;
+  /** What we still owe the organizer for this event right now (can be negative after post-payout refunds). */
+  payableKobo: number;
+  paidOutKobo: number;
+  inFlightKobo: number;
+}

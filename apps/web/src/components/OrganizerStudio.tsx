@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, CheckCircle2, KeyRound, CalendarClock, XCircle, Building2, UserCheck } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
 import { EventItem } from '../types/domain';
 import { formatDateTime, formatNaira } from '../lib/money';
 import { useCurrentUser } from '../api/auth';
 import { errorText } from '../api/client';
 import { useCancelEvent, useCreateEvent, useEditEvent, usePublishEvent, useRescheduleEvent, useSubmitEvent, useMyEvents } from '../api/organizerEvents';
+import { useCreatePin, useEventFinancials, useMyPayouts, useRevokePin, useScannerPins } from '../api/organizerMoney';
 import { useBanks, useMyApplication, useResolveNuban, useSubmitApplication } from '../api/organizer';
 
 interface OrganizerStudioProps {
@@ -17,13 +17,6 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   onOpenAuth,
   onGoScanner,
 }) => {
-  const {
-    state,
-    activeSettlementConfig,
-    createScannerPin,
-    revokeScannerPin,
-  } = usePlatform();
-  // Onboarding runs on the real API; the events, finance and PIN tabs below still use the old store.
   const currentUser = useCurrentUser().data ?? null;
   const banks = useBanks().data ?? [];
   const resolveMutation = useResolveNuban();
@@ -83,26 +76,24 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
 
   const myEvents = eventsQuery.data ?? [];
 
-  const myPayouts = useMemo(
-    () => (currentUser ? state.payouts.filter((p) => p.organizerId === currentUser.id) : []),
-    [state.payouts, currentUser]
+  const myPayouts = useMyPayouts(currentUser?.organizerStatus === 'active').data ?? [];
+  const financeQueries = useEventFinancials(myEvents.map((e) => e.id));
+  const totals = financeQueries.reduce(
+    (sum, q) => ({
+      gross: sum.gross + (q.data?.grossSalesKobo ?? 0),
+      fees: sum.fees + (q.data?.platformFeesKobo ?? 0),
+      refunded: sum.refunded + (q.data?.refundsDeductedKobo ?? 0),
+      payable: sum.payable + (q.data?.payableKobo ?? 0),
+      paidOut: sum.paidOut + (q.data?.paidOutKobo ?? 0),
+      inFlight: sum.inFlight + (q.data?.inFlightKobo ?? 0),
+    }),
+    { gross: 0, fees: 0, refunded: 0, payable: 0, paidOut: 0, inFlight: 0 },
   );
-
-  const myOrdersSummary = useMemo(() => {
-    const evIds = new Set(myEvents.map((e) => e.id));
-    const confirmed = state.orders.filter((o) => evIds.has(o.eventId) && o.status === 'confirmed');
-    const grossKobo = confirmed.reduce((s, o) => s + o.subtotalKobo, 0);
-    const feesKobo = confirmed.reduce((s, o) => s + o.feeKobo, 0);
-    const refundedKobo = confirmed.reduce((s, o) => s + o.refundedAmountKobo, 0);
-    const netKobo = Math.max(0, grossKobo - refundedKobo);
-    const preCap = activeSettlementConfig.preEventCapPercent;
-    const preEligibleKobo = Math.round((netKobo * preCap) / 100);
-    const reserveKobo = netKobo - preEligibleKobo;
-    const paidKobo = myPayouts
-      .filter((p) => p.status === 'paid')
-      .reduce((s, p) => s + p.amountKobo, 0);
-    return { grossKobo, feesKobo, refundedKobo, preEligibleKobo, reserveKobo, paidKobo };
-  }, [myEvents, state.orders, myPayouts, activeSettlementConfig]);
+  const activePinEventId = pinEventId || myEvents[0]?.id;
+  const pinsQuery = useScannerPins(activePinEventId);
+  const createPin = useCreatePin();
+  const revokePin = useRevokePin();
+  const [issuedPin, setIssuedPin] = useState<{ code: string; label: string } | null>(null);
 
   if (!currentUser) {
     return (
@@ -583,19 +574,14 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
 
       {tab === 'finance' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
             {[
-              { label: 'Gross Ticket Sales', value: formatNaira(myOrdersSummary.grossKobo) },
-              { label: 'Platform Fees (Customer Paid)', value: formatNaira(myOrdersSummary.feesKobo) },
-              { label: 'Refunds Deducted', value: formatNaira(myOrdersSummary.refundedKobo) },
-              {
-                label: `Pre-Event Eligible (${activeSettlementConfig.preEventCapPercent}%)`,
-                value: formatNaira(myOrdersSummary.preEligibleKobo),
-              },
-              {
-                label: `Post-Event Reserve (${100 - activeSettlementConfig.preEventCapPercent}%)`,
-                value: formatNaira(myOrdersSummary.reserveKobo),
-              },
+              { label: 'Gross Ticket Sales', value: formatNaira(totals.gross) },
+              { label: 'Platform Fees (Customer Paid)', value: formatNaira(totals.fees) },
+              { label: 'Refunds Deducted', value: formatNaira(totals.refunded) },
+              { label: 'Payable Now', value: formatNaira(totals.payable) },
+              { label: 'In Transit', value: formatNaira(totals.inFlight) },
+              { label: 'Paid Out', value: formatNaira(totals.paidOut) },
             ].map((m) => (
               <div key={m.label} className="bg-white border border-[#E6E2DC] rounded-lg p-4 space-y-1">
                 <p className="text-xs text-[#5C5852]">{m.label}</p>
@@ -607,10 +593,6 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
           <div className="bg-white border border-[#E6E2DC] rounded-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-[#E6E2DC] flex items-center justify-between">
               <h2 className="font-display font-bold text-[#161513]">Settlement &amp; Payout History</h2>
-              <span className="text-xs text-[#5C5852]">
-                Policy: {activeSettlementConfig.daysBeforeEvent}d before event · Min{' '}
-                {formatNaira(activeSettlementConfig.minimumPayoutKobo)}
-              </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
@@ -682,10 +664,14 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const target = pinEventId || myEvents[0]?.id;
-                  if (!target) return;
-                  const r = createScannerPin(target, pinLabel, 24);
-                  setFeedback({ ok: r.ok, text: r.message });
+                  if (activePinEventId === undefined) return;
+                  void createPin
+                    .mutateAsync({ eventId: activePinEventId, label: pinLabel, hoursValid: 24 })
+                    .then(({ pin }) => {
+                      setIssuedPin({ code: pin, label: pinLabel });
+                      setFeedback(null);
+                    })
+                    .catch((error: unknown) => setFeedback({ ok: false, text: errorText(error) }));
                 }}
                 className="flex-1 py-2.5 text-xs font-semibold text-white bg-[#121210] rounded-md cursor-pointer inline-flex items-center justify-center gap-1.5"
               >
@@ -704,34 +690,33 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
 
           <div className="lg:col-span-7 bg-white border border-[#E6E2DC] rounded-lg divide-y divide-[#E6E2DC]">
             <div className="px-6 py-4 font-display font-bold text-[#161513]">Active &amp; Revoked PINs</div>
-            {state.scannerPins
-              .filter((p) => myEvents.some((e) => e.id === p.eventId))
-              .map((p) => {
-                const ev = myEvents.find((e) => e.id === p.eventId);
-                return (
-                  <div key={p.id} className="p-5 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-[#161513]">
-                        {ev?.title} — <span className="font-mono text-[#B45309]">PIN {p.pinCode}</span>
-                      </div>
-                      <div className="text-xs text-[#5C5852]">
-                        {p.label} · Expires {formatDateTime(p.expiresAt)}
-                      </div>
-                    </div>
-                    {p.revoked ? (
-                      <span className="text-xs font-semibold text-[#B91C1C]">Revoked</span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => revokeScannerPin(p.id)}
-                        className="px-3 py-1 text-xs font-semibold border border-[#E6E2DC] rounded hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer"
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+            {issuedPin !== null && (
+              <div role="status" className="p-5 bg-[#FFFBEB] text-[#92400E] text-sm">
+                <p className="font-semibold">
+                  PIN for {issuedPin.label}: <span className="font-mono text-base tabular-nums">{issuedPin.code}</span>
+                </p>
+                <p className="text-xs mt-1">This is the only time the PIN is shown. Copy it now and give it to your gate team.</p>
+              </div>
+            )}
+            {(pinsQuery.data ?? []).map((p) => (
+              <div key={p.id} className="p-5 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-semibold text-[#161513]">{p.label}</div>
+                  <div className="text-xs text-[#5C5852]">Expires {formatDateTime(p.expiresAt)}</div>
+                </div>
+                {p.revoked ? (
+                  <span className="text-xs font-semibold text-[#B91C1C]">Revoked</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void revokePin.mutateAsync({ eventId: p.eventId, pinId: p.id }).catch((error: unknown) => setFeedback({ ok: false, text: errorText(error) }))}
+                    className="px-3 py-1 text-xs font-semibold border border-[#E6E2DC] rounded hover:bg-[#FEF2F2] cursor-pointer"
+                  >
+                    Revoke
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}
