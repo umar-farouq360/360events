@@ -5,6 +5,7 @@ import { EventItem } from '../types/domain';
 import { formatDateTime, formatNaira } from '../lib/money';
 import { useCurrentUser } from '../api/auth';
 import { errorText } from '../api/client';
+import { useCancelEvent, useCreateEvent, useEditEvent, usePublishEvent, useRescheduleEvent, useSubmitEvent, useMyEvents } from '../api/organizerEvents';
 import { useBanks, useMyApplication, useResolveNuban, useSubmitApplication } from '../api/organizer';
 
 interface OrganizerStudioProps {
@@ -19,12 +20,6 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const {
     state,
     activeSettlementConfig,
-    createEventDraft,
-    updateEventLowRisk,
-    submitEventForReview,
-    publishApprovedEvent,
-    requestEventReschedule,
-    cancelOrRequestEventCancel,
     createScannerPin,
     revokeScannerPin,
   } = usePlatform();
@@ -33,6 +28,13 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const banks = useBanks().data ?? [];
   const resolveMutation = useResolveNuban();
   const submitMutation = useSubmitApplication();
+  const eventsQuery = useMyEvents(currentUser?.organizerStatus === 'active');
+  const createEvent = useCreateEvent();
+  const editEvent = useEditEvent();
+  const submitEvent = useSubmitEvent();
+  const publishEvent = usePublishEvent();
+  const cancelEvent = useCancelEvent();
+  const rescheduleEvent = useRescheduleEvent();
   const applicationQuery = useMyApplication(currentUser !== null);
 
   const [tab, setTab] = useState<'events' | 'finance' | 'pins'>('events');
@@ -79,10 +81,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const [pinEventId, setPinEventId] = useState('');
   const [pinLabel, setPinLabel] = useState('Main Door Ushers');
 
-  const myEvents = useMemo(
-    () => (currentUser ? state.events.filter((e) => e.organizerId === currentUser.id) : []),
-    [state.events, currentUser]
-  );
+  const myEvents = eventsQuery.data ?? [];
 
   const myPayouts = useMemo(
     () => (currentUser ? state.payouts.filter((p) => p.organizerId === currentUser.id) : []),
@@ -366,32 +365,48 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
     );
   }
 
-  const handleCreateDraft = (e: React.FormEvent) => {
+  /** Runs one organizer action and reports the outcome in the page banner. */
+  const act = async (work: () => Promise<unknown>, success: string): Promise<boolean> => {
+    try {
+      await work();
+      setFeedback({ ok: true, text: success });
+      return true;
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+      return false;
+    }
+  };
+
+  const handleCreateDraft = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const priceKobo = Math.max(0, Math.round(Number(tierPriceNaira || 0) * 100));
-    const cap = Math.max(1, Number(tierCap || 50));
-    const res = createEventDraft({
-      title: evTitle,
-      description: evDesc,
-      faq: evFaq,
-      category: evCategory,
-      city: evCity,
-      venue: evVenue,
-      startAt: new Date(evStart).toISOString(),
-      endAt: new Date(new Date(evStart).getTime() + 4 * 3600000).toISOString(),
-      coverImage: '/src/assets/images/hero_lagos_concert_1796754484862.jpg',
-      tiers: [
-        {
-          name: tierName,
-          description: 'Standard tier admission.',
-          priceKobo,
-          capacity: cap,
-          maxPerOrder: 10,
-        },
-      ],
-    });
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
+    const startAt = new Date(evStart);
+    const created = await act(
+      () =>
+        createEvent.mutateAsync({
+          title: evTitle,
+          description: evDesc,
+          faq: evFaq,
+          category: evCategory,
+          city: evCity,
+          venue: evVenue,
+          timezone: 'Africa/Lagos',
+          startAt: startAt.toISOString(),
+          endAt: new Date(startAt.getTime() + 4 * 3600000).toISOString(),
+          tiers: [
+            {
+              name: tierName,
+              description: 'Standard tier admission.',
+              priceKobo: Math.max(0, Math.round(Number(tierPriceNaira || 0) * 100)),
+              capacity: Math.max(1, Number(tierCap || 50)),
+              maxPerOrder: 10,
+              salesStartAt: new Date().toISOString(),
+              salesEndAt: startAt.toISOString(),
+            },
+          ],
+        }),
+      'Draft saved. Submit it for review when it is ready.',
+    );
+    if (created) {
       setShowCreateModal(false);
       setEvTitle('');
       setEvDesc('');
@@ -501,10 +516,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                         {(ev.status === 'draft' || ev.status === 'changes_requested') && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const r = submitEventForReview(ev.id);
-                              setFeedback({ ok: r.ok, text: r.message });
-                            }}
+                            onClick={() => void act(() => submitEvent.mutateAsync(ev.id), 'Sent for review.')}
                             className="px-2.5 py-1 text-xs font-semibold bg-[#121210] text-white rounded cursor-pointer"
                           >
                             Submit for Review
@@ -513,10 +525,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                         {ev.status === 'approved' && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const r = publishApprovedEvent(ev.id);
-                              setFeedback({ ok: r.ok, text: r.message });
-                            }}
+                            onClick={() => void act(() => publishEvent.mutateAsync(ev.id), 'Event published.')}
                             className="px-2.5 py-1 text-xs font-semibold bg-[#15803D] text-white rounded cursor-pointer inline-flex items-center gap-1"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -731,7 +740,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
       {showCreateModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <form
-            onSubmit={handleCreateDraft}
+            onSubmit={(e) => void handleCreateDraft(e)}
             className="bg-white border border-[#E6E2DC] rounded-lg max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <h2 className="font-display text-xl font-bold text-[#161513]">Create Event Draft</h2>
@@ -896,12 +905,9 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const r = updateEventLowRisk(editingLowRiskId, {
-                    description: lowRiskDesc,
-                    faq: lowRiskFaq,
-                  });
-                  setFeedback({ ok: r.ok, text: r.message });
+                  const id = editingLowRiskId;
                   setEditingLowRiskId(null);
+                  void act(() => editEvent.mutateAsync({ id, description: lowRiskDesc, faq: lowRiskFaq }), 'Event details saved.');
                 }}
                 className="px-4 py-2 text-xs font-semibold bg-[#121210] text-white rounded cursor-pointer"
               >
@@ -959,15 +965,23 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const r = requestEventReschedule(rescheduleId, {
-                    reason: resReason || 'Schedule adjustment',
-                    proposedStartAt: new Date(resDate).toISOString(),
-                    proposedEndAt: new Date(new Date(resDate).getTime() + 4 * 3600000).toISOString(),
-                    proposedVenue: resVenue,
-                    proposedCity: 'Lagos',
-                  });
-                  setFeedback({ ok: r.ok, text: r.message });
+                  const id = rescheduleId;
+                  const target = myEvents.find((x) => x.id === id);
                   setRescheduleId(null);
+                  void act(
+                    () =>
+                      rescheduleEvent.mutateAsync({
+                        id,
+                        body: {
+                          reason: resReason || 'Schedule adjustment',
+                          proposedStartAt: new Date(resDate).toISOString(),
+                          proposedEndAt: new Date(new Date(resDate).getTime() + 4 * 3600000).toISOString(),
+                          ...(resVenue.trim() === '' ? {} : { proposedVenue: resVenue.trim() }),
+                          ...(target === undefined ? {} : { proposedCity: target.city }),
+                        },
+                      }),
+                    'Reschedule request sent to an admin.',
+                  );
                 }}
                 className="px-4 py-2 text-xs font-semibold bg-[#B45309] text-white rounded cursor-pointer"
               >
@@ -1004,9 +1018,13 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const r = cancelOrRequestEventCancel(cancelId, cancelReason || 'Organizer requested cancellation');
-                  setFeedback({ ok: r.ok, text: r.message });
+                  const id = cancelId;
+                  const hasSales = (myEvents.find((x) => x.id === id)?.tiers ?? []).some((t) => t.soldCount > 0);
                   setCancelId(null);
+                  void act(
+                    () => cancelEvent.mutateAsync({ id, hasSales, reason: cancelReason || 'Organizer requested cancellation' }),
+                    hasSales ? 'Cancellation request sent to an admin.' : 'Event cancelled.',
+                  );
                 }}
                 className="px-4 py-2 text-xs font-semibold bg-[#B91C1C] text-white rounded cursor-pointer"
               >
