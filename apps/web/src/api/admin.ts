@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { BalanceHold, EventChangeRequest, SupportCase, SupportCaseStatus, EventItem, PayoutRecord, RefundRecord, OrganizerApplication, OrganizerApplicationStatus } from '@360events/shared';
+import type { AuditLogEntry, BalanceHold, FeeConfig, LedgerEntry, SettlementConfig, EventChangeRequest, SupportCase, SupportCaseStatus, EventItem, PayoutRecord, RefundRecord, OrganizerApplication, OrganizerApplicationStatus } from '@360events/shared';
 import { api } from './client';
 import type { Page } from './events';
 
@@ -177,4 +177,70 @@ export function useAdminSupportCases(enabled: boolean) {
 export const useUpdateSupportCase = () =>
   useMoneyAction((i: { id: string; status: SupportCaseStatus; adminNote: string }) =>
     api<unknown>(`/admin/support-cases/${encodeURIComponent(i.id)}`, { method: 'PATCH', body: { status: i.status, adminNote: i.adminNote } }),
+  );
+
+export interface SlaAlert {
+  code: string;
+  severity: 'warning' | 'critical';
+  entityType: string;
+  entityId: string;
+  message: string;
+  since: string;
+}
+
+export function useAlerts(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'alerts'],
+    queryFn: ({ signal }) => api<{ alerts: SlaAlert[] }>('/admin/alerts', { signal }),
+    select: (data) => data.alerts,
+    enabled,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useLedger(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'ledger'],
+    queryFn: ({ signal }) => api<Page<LedgerEntry>>('/admin/ledger?pageSize=100', { signal }),
+    select: (data) => data.items,
+    enabled,
+  });
+}
+
+export function useAuditLogs(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'audit'],
+    queryFn: ({ signal }) => api<Page<AuditLogEntry>>('/admin/audit-logs?pageSize=100', { signal }),
+    select: (data) => data.items,
+    enabled,
+  });
+}
+
+export function useFeeConfig(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'config', 'fees'],
+    queryFn: ({ signal }) => api<{ current: FeeConfig; history: FeeConfig[] }>('/admin/config/fees', { signal }),
+    select: (data) => data.current,
+    enabled,
+  });
+}
+
+export function useSettlementConfig(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'config', 'settlement'],
+    queryFn: ({ signal }) => api<{ current: SettlementConfig; history: SettlementConfig[] }>('/admin/config/settlement', { signal }),
+    select: (data) => data.current,
+    enabled,
+  });
+}
+
+export const useSaveFeeConfig = () =>
+  useMoneyAction((i: { percentageBasisPoints: number; fixedKobo: number; password: string; totpCode: string }) =>
+    api<unknown>('/admin/config/fees', { method: 'POST', body: i }),
+  );
+
+export const useSaveSettlementConfig = () =>
+  useMoneyAction(
+    (i: { daysBeforeEvent: number; preEventCapPercent: number; postEventReserveHours: number; minimumPayoutKobo: number; password: string; totpCode: string }) =>
+      api<unknown>('/admin/config/settlement', { method: 'POST', body: i }),
   );

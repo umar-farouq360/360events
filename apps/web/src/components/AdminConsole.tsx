@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,12 +11,18 @@ import {
   Wallet,
   RotateCcw,
 } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
 import { useCurrentUser } from '../api/auth';
 import { BalanceHoldsPanel } from './BalanceHoldsPanel';
 import { errorText } from '../api/client';
 import {
   useAdminEvents,
+  useAlerts,
+  useAuditLogs,
+  useFeeConfig,
+  useLedger,
+  useSaveFeeConfig,
+  useSaveSettlementConfig,
+  useSettlementConfig,
   useAdminPayouts,
   useAdminSupportCases,
   useUpdateSupportCase,
@@ -50,18 +56,17 @@ type AdminTab =
   | 'audit';
 
 export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
-  const {
-    state,
-    activeFeeConfig,
-    activeSettlementConfig,
-    adminUpdateFeeConfig,
-    adminUpdateSettlementConfig,
-  } = usePlatform();
-  // Organizer KYC runs on the real API; the other tabs below still use the old store.
   const currentUser = useCurrentUser().data ?? null;
   const isAdmin = currentUser?.roles.includes('admin') === true;
   const applications = useOrganizerApplications(isAdmin).data ?? [];
   const reviewApplication = useReviewApplication();
+  const alerts = useAlerts(isAdmin).data ?? [];
+  const ledger = useLedger(isAdmin).data ?? [];
+  const auditLogs = useAuditLogs(isAdmin).data ?? [];
+  const feeConfig = useFeeConfig(isAdmin).data;
+  const settlementConfig = useSettlementConfig(isAdmin).data;
+  const saveFee = useSaveFeeConfig();
+  const saveSettlement = useSaveSettlementConfig();
   const adminEvents = useAdminEvents(isAdmin).data ?? [];
   const pendingRequests = usePendingChangeRequests(isAdmin).data ?? [];
   const adminRefunds = useAdminRefunds(isAdmin).data ?? [];
@@ -81,13 +86,23 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Policy inputs
-  const [feeBps, setFeeBps] = useState(String(activeFeeConfig.percentageBasisPoints));
-  const [fixedNaira, setFixedNaira] = useState(String(activeFeeConfig.fixedKobo / 100));
-  const [daysBefore, setDaysBefore] = useState(String(activeSettlementConfig.daysBeforeEvent));
-  const [preCap, setPreCap] = useState(String(activeSettlementConfig.preEventCapPercent));
-  const [minPayoutNaira, setMinPayoutNaira] = useState(
-    String(activeSettlementConfig.minimumPayoutKobo / 100)
-  );
+  const [feeBps, setFeeBps] = useState('');
+  const [fixedNaira, setFixedNaira] = useState('');
+  const [daysBefore, setDaysBefore] = useState('');
+  const [preCap, setPreCap] = useState('');
+  const [minPayoutNaira, setMinPayoutNaira] = useState('');
+  // The form starts from the policy that is live now, once the server has sent it.
+  useEffect(() => {
+    if (feeConfig === undefined) return;
+    setFeeBps(String(feeConfig.percentageBasisPoints));
+    setFixedNaira(String(feeConfig.fixedKobo / 100));
+  }, [feeConfig]);
+  useEffect(() => {
+    if (settlementConfig === undefined) return;
+    setDaysBefore(String(settlementConfig.daysBeforeEvent));
+    setPreCap(String(settlementConfig.preEventCapPercent));
+    setMinPayoutNaira(String(settlementConfig.minimumPayoutKobo / 100));
+  }, [settlementConfig]);
 
   // TOTP MFA + Password Step-Up Modal State
   const [mfaPrompt, setMfaPrompt] = useState<{
@@ -100,43 +115,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
   const [mfaTotp, setMfaTotp] = useState('');
   const [mfaReason, setMfaReason] = useState('');
 
-  const ledgerTotals = useMemo(() => {
-    const debit = state.ledgerEntries.reduce((s, l) => s + l.debitKobo, 0);
-    const credit = state.ledgerEntries.reduce((s, l) => s + l.creditKobo, 0);
-    return { debit, credit, balanced: debit === credit };
-  }, [state.ledgerEntries]);
-
-  const operationalAlerts = useMemo(() => {
-    const alerts: Array<{ level: 'critical' | 'warning'; text: string }> = [];
-    const now = Date.now();
-
-    for (const ev of state.events) {
-      if (ev.status === 'suspended' && ev.suspendedAt) {
-        const suspendedDays = (now - Date.parse(ev.suspendedAt)) / 86400000;
-        const hoursToStart = (Date.parse(ev.startAt) - now) / 3600000;
-        if (suspendedDays > 14 || hoursToStart <= 48) {
-          alerts.push({
-            level: 'critical',
-            text: `Suspended event "${ev.title}" exceeded suspension threshold (>14d or <48h to start, DEC-014). Reinstate or force-cancel.`,
-          });
-        }
-      }
-    }
-
-    for (const r of state.refunds) {
-      if (r.status === 'processing' && r.submittedAt) {
-        const hrs = (now - Date.parse(r.submittedAt)) / 3600000;
-        if (hrs > 72) {
-          alerts.push({
-            level: 'warning',
-            text: `Refund ${r.id} (${formatNaira(r.totalRefundKobo)}) unconfirmed after 72 hours (DEC-006 SLA alert).`,
-          });
-        }
-      }
-    }
-
-    return alerts;
-  }, [state.events, state.refunds]);
+  const ledgerTotals = {
+    debit: ledger.reduce((sum, l) => sum + l.debitKobo, 0),
+    credit: ledger.reduce((sum, l) => sum + l.creditKobo, 0),
+  };
+  const operationalAlerts = alerts.map((a) => ({ level: a.severity, text: a.message }));
 
   if (!currentUser || !currentUser.roles.includes('admin')) {
     return (
@@ -210,10 +193,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
     { id: 'audit', label: 'Audit Logs', icon: FileText },
   ];
 
-  const confirmedOrders = state.orders.filter((o) => o.status === 'confirmed');
-  const gmvKobo = confirmedOrders.reduce((s, o) => s + o.subtotalKobo, 0);
-  const platformFeeKobo = confirmedOrders.reduce((s, o) => s + o.feeKobo, 0);
-
   return (
     <div className="max-w-[1440px] mx-auto flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
       {/* 256px Workspace Sidebar */}
@@ -262,7 +241,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
             </span>
           </div>
           <span className="text-xs font-mono text-[#15803D] font-semibold">
-            {ledgerTotals.balanced ? 'Ledger Balanced (Debits = Credits)' : 'Ledger Imbalance Detected'}
+            Ledger: the database rejects any entry set where debits differ from credits
           </span>
         </div>
 
@@ -282,24 +261,26 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
-                <p className="text-xs text-[#5C5852]">Confirmed Ticket GMV</p>
-                <p className="font-mono text-2xl font-bold tabular-nums">{formatNaira(gmvKobo)}</p>
+                <p className="text-xs text-[#5C5852]">Open Support Cases</p>
+                <p className="font-mono text-2xl font-bold tabular-nums">
+                  {supportCases.filter((c) => c.status === 'open' || c.status === 'investigating').length}
+                </p>
               </div>
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
-                <p className="text-xs text-[#5C5852]">Platform Fee Revenue</p>
-                <p className="font-mono text-2xl font-bold tabular-nums">{formatNaira(platformFeeKobo)}</p>
+                <p className="text-xs text-[#5C5852]">Refunds Awaiting Paystack</p>
+                <p className="font-mono text-2xl font-bold tabular-nums">{adminRefunds.filter((r) => r.status === 'processing').length}</p>
               </div>
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
                 <p className="text-xs text-[#5C5852]">Pending Approvals</p>
                 <p className="font-mono text-2xl font-bold tabular-nums">
-                  {state.organizerApplications.filter((a) => a.status === 'submitted' || a.status === 'under_review').length +
-                    state.events.filter((e) => e.status === 'pending_review').length}
+                  {applications.filter((a) => a.status === 'submitted' || a.status === 'under_review').length +
+                    adminEvents.filter((e) => e.status === 'pending_review').length}
                 </p>
               </div>
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
                 <p className="text-xs text-[#5C5852]">Eligible Payouts</p>
                 <p className="font-mono text-2xl font-bold tabular-nums">
-                  {state.payouts.filter((p) => p.status === 'eligible').length}
+                  {adminPayouts.filter((p) => p.status === 'eligible').length}
                 </p>
               </div>
             </div>
@@ -811,7 +792,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             <div className="bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-4">
               <h2 className="font-display text-lg font-bold text-[#161513]">
-                Platform Fee Policy ({activeFeeConfig.id})
+                Platform Fee Policy ({feeConfig?.id ?? '…'})
               </h2>
               <p className="text-xs text-[#5C5852]">
                 Added to ticket subtotal and paid by customer. Free orders (₦0) strictly incur ₦0 fee. Changing this creates a new immutable version without altering historical orders.
@@ -844,14 +825,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     'Requires TOTP MFA + password re-entry. Active checkout sessions with old quotes will receive 409 PRICE_CHANGED.',
                     false,
                     (pw, totp) => {
-                      const r = adminUpdateFeeConfig(
-                        Number(feeBps),
-                        Math.round(Number(fixedNaira) * 100),
-                        pw,
-                        totp
-                      );
-                      setFeedback({ ok: r.ok, text: r.message });
-                      if (r.ok) setMfaPrompt(null);
+                      void runStepUp(() => saveFee.mutateAsync({ percentageBasisPoints: Number(feeBps), fixedKobo: Math.round(Number(fixedNaira) * 100), password: pw, totpCode: totp }), 'New fee version saved. It applies to new quotes.');
                     }
                   )
                 }
@@ -863,7 +837,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
 
             <div className="bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-4">
               <h2 className="font-display text-lg font-bold text-[#161513]">
-                Settlement Milestone Policy ({activeSettlementConfig.id})
+                Settlement Milestone Policy ({settlementConfig?.id ?? '…'})
               </h2>
               <p className="text-xs text-[#5C5852]">
                 Controls pre-event organizer liquidity release and post-event reserve retention.
@@ -905,15 +879,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     'Requires TOTP MFA + password re-entry.',
                     false,
                     (pw, totp) => {
-                      const r = adminUpdateSettlementConfig(
-                        Number(daysBefore),
-                        Number(preCap),
-                        Math.round(Number(minPayoutNaira) * 100),
-                        pw,
-                        totp
-                      );
-                      setFeedback({ ok: r.ok, text: r.message });
-                      if (r.ok) setMfaPrompt(null);
+                      void runStepUp(() => saveSettlement.mutateAsync({ daysBeforeEvent: Number(daysBefore), preEventCapPercent: Number(preCap), postEventReserveHours: settlementConfig?.postEventReserveHours ?? 0, minimumPayoutKobo: Math.round(Number(minPayoutNaira) * 100), password: pw, totpCode: totp }), 'New settlement version saved.');
                     }
                   )
                 }
@@ -943,8 +909,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   <span className="text-[#5C5852]">Total Credits: </span>
                   <span className="font-bold">{formatNaira(ledgerTotals.credit)}</span>
                 </div>
-                <span className={ledgerTotals.balanced ? 'text-[#15803D] font-bold' : 'text-[#B91C1C] font-bold'}>
-                  {ledgerTotals.balanced ? 'BALANCED' : 'UNBALANCED'}
+                <span className="text-[#5C5852] font-bold">
+                  LATEST {ledger.length} ENTRIES
                 </span>
               </div>
             </div>
@@ -962,7 +928,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6E2DC]">
-                    {state.ledgerEntries.map((entry) => (
+                    {ledger.map((entry) => (
                       <tr key={entry.id}>
                         <td className="py-2.5 px-4 font-mono text-[#5C5852]">{entry.journalGroupId}</td>
                         <td className="py-2.5 px-4 font-mono">{entry.account}</td>
@@ -996,7 +962,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6E2DC]">
-                  {state.auditLogs.map((log) => (
+                  {auditLogs.map((log) => (
                     <tr key={log.id}>
                       <td className="py-3 px-4 font-mono tabular-nums text-[#5C5852]">
                         {formatDateTime(log.createdAt)}
