@@ -16,6 +16,11 @@ import { useCurrentUser } from '../api/auth';
 import { errorText } from '../api/client';
 import {
   useAdminEvents,
+  useAdminPayouts,
+  useAdminRefunds,
+  useApprovePayout,
+  useDiscretionaryRefund,
+  useHoldPayout,
   useApproveCancellation,
   useEventStepUpAction,
   useOrganizerApplications,
@@ -46,10 +51,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
     state,
     activeFeeConfig,
     activeSettlementConfig,
-    adminProcessDiscretionaryRefund,
-    adminConfirmStalledRefund,
-    adminApprovePayout,
-    adminTogglePayoutHold,
     adminUpdateFeeConfig,
     adminUpdateSettlementConfig,
     adminUpdateSupportCase,
@@ -61,6 +62,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
   const reviewApplication = useReviewApplication();
   const adminEvents = useAdminEvents(isAdmin).data ?? [];
   const pendingRequests = usePendingChangeRequests(isAdmin).data ?? [];
+  const adminRefunds = useAdminRefunds(isAdmin).data ?? [];
+  const adminPayouts = useAdminPayouts(isAdmin).data ?? [];
+  const discretionaryRefund = useDiscretionaryRefund();
+  const approvePayout = useApprovePayout();
+  const holdPayout = useHoldPayout();
   const reviewEvent = useReviewEvent();
   const reviewReschedule = useReviewReschedule();
   const stepUpAction = useEventStepUpAction();
@@ -611,7 +617,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6E2DC]">
-                    {state.refunds.map((r) => (
+                    {adminRefunds.map((r) => (
                       <tr key={r.id}>
                         <td className="py-3 px-4 font-mono text-xs">
                           <div>{r.id}</div>
@@ -630,16 +636,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                         </td>
                         <td className="py-3 px-4 text-right">
                           {r.status === 'processing' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const res = adminConfirmStalledRefund(r.id);
-                                setFeedback({ ok: res.ok, text: res.message });
-                              }}
-                              className="px-2.5 py-1 text-xs font-semibold bg-[#121210] text-white rounded cursor-pointer"
-                            >
-                              Reconcile Settled
-                            </button>
+                            <span className="text-xs text-[#5C5852]">Awaiting Paystack</span>
                           )}
                         </td>
                       </tr>
@@ -692,15 +689,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               'Refunds ticket price (fee retained) and revokes tickets.',
                               true,
                               (pw, totp, reason) => {
-                                const r = adminProcessDiscretionaryRefund(
-                                  c.orderId!,
-                                  'discretionary_support',
-                                  reason,
-                                  pw,
-                                  totp
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                                if (r.ok) setMfaPrompt(null);
+                                void runStepUp(() => discretionaryRefund.mutateAsync({ orderId: c.orderId!, note: reason, password: pw, totpCode: totp }), 'Refund requested. It completes when Paystack confirms it.');
                               }
                             )
                           }
@@ -735,7 +724,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6E2DC]">
-                  {state.payouts.map((p) => (
+                  {adminPayouts.map((p) => (
                     <tr key={p.id}>
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-[#161513]">{p.eventTitle}</div>
@@ -762,9 +751,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                   `Executes Paystack NUBAN transfer to ${p.bankSummary}. Requires TOTP MFA + password re-entry.`,
                                   false,
                                   (pw, totp) => {
-                                    const r = adminApprovePayout(p.id, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                    void runStepUp(() => approvePayout.mutateAsync({ id: p.id, password: pw, totpCode: totp }), 'Payout approved. The transfer is queued.');
                                   }
                                 )
                               }
@@ -781,9 +768,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                   'Freezes payout execution pending investigation.',
                                   true,
                                   (pw, totp, reason) => {
-                                    const r = adminTogglePayoutHold(p.id, true, reason, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                    void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: true, reason }), 'Payout held.');
                                   }
                                 )
                               }
@@ -802,9 +787,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                 'Returns payout to eligible status.',
                                 true,
                                 (pw, totp, reason) => {
-                                  const r = adminTogglePayoutHold(p.id, false, reason, pw, totp);
-                                  setFeedback({ ok: r.ok, text: r.message });
-                                  if (r.ok) setMfaPrompt(null);
+                                  void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: false, reason }), 'Hold released.');
                                 }
                               )
                             }

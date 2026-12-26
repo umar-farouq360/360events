@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { EventChangeRequest, EventItem, OrganizerApplication, OrganizerApplicationStatus } from '@360events/shared';
+import type { EventChangeRequest, EventItem, PayoutRecord, RefundRecord, OrganizerApplication, OrganizerApplicationStatus } from '@360events/shared';
 import { api } from './client';
 import type { Page } from './events';
 
@@ -85,4 +85,52 @@ export const useEventStepUpAction = () =>
 export const useApproveCancellation = () =>
   useModeration((i: { eventId: string; requestId: string; stepUp: StepUp }) =>
     api<unknown>(`${eventPath(i.eventId)}/cancellations/${encodeURIComponent(i.requestId)}/approve`, { method: 'POST', body: i.stepUp }),
+  );
+
+export function useAdminRefunds(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'refunds'],
+    queryFn: ({ signal }) => api<Page<RefundRecord>>('/admin/refunds?pageSize=100', { signal }),
+    select: (data) => data.items,
+    enabled,
+  });
+}
+
+export function useAdminPayouts(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'payouts'],
+    queryFn: ({ signal }) => api<Page<PayoutRecord>>('/admin/payouts?pageSize=100', { signal }),
+    select: (data) => data.items,
+    enabled,
+  });
+}
+
+/** Money actions refresh every admin list, since a refund or payout also moves ledger and audit views. */
+function useMoneyAction<TInput>(run: (input: TInput) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: run, onSuccess: () => client.invalidateQueries({ queryKey: ['admin'] }) });
+}
+
+export const useDiscretionaryRefund = () =>
+  useMoneyAction((i: { orderId: string; note: string; password: string; totpCode: string }) =>
+    api<unknown>('/admin/refunds/discretionary', {
+      method: 'POST',
+      body: { orderId: i.orderId, reason: 'discretionary_support', note: i.note, password: i.password, totpCode: i.totpCode },
+    }),
+  );
+
+export const useApprovePayout = () =>
+  useMoneyAction((i: { id: string; password: string; totpCode: string }) =>
+    api<unknown>(`/admin/payouts/${encodeURIComponent(i.id)}/approve`, {
+      method: 'POST',
+      body: { password: i.password, totpCode: i.totpCode },
+    }),
+  );
+
+export const useHoldPayout = () =>
+  useMoneyAction((i: { id: string; hold: boolean; reason: string }) =>
+    api<unknown>(`/admin/payouts/${encodeURIComponent(i.id)}/${i.hold ? 'hold' : 'release'}`, {
+      method: 'POST',
+      body: { reason: i.reason },
+    }),
   );
