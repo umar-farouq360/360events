@@ -1,230 +1,199 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { QrCode, CheckCircle2, XCircle, LogOut } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
+import { ApiError, errorText } from '../api/client';
+import { usePublicEvents } from '../api/events';
+import { useCheckIn, useScannerLogin, type ScannerSession } from '../api/scanner';
 import { formatDateTime } from '../lib/money';
 
+interface ScanEntry {
+  id: number;
+  ok: boolean;
+  title: string;
+  detail: string;
+}
+
 export const GateScannerView: React.FC = () => {
-  const { state, authenticateScannerPin, checkInTicket } = usePlatform();
+  const events = usePublicEvents({ pageSize: 100 }).data?.items ?? [];
+  const login = useScannerLogin();
+  const checkIn = useCheckIn();
 
-  const [selectedEventId, setSelectedEventId] = useState<string>('evt-1');
-  const [pinInput, setPinInput] = useState<string>('');
-  const [scannerSession, setScannerSession] = useState<{
-    eventId: string;
-    eventTitle: string;
-    pinLabel: string;
-  } | null>(null);
-  const [credentialInput, setCredentialInput] = useState('');
-  const [scanResult, setScanResult] = useState<{
-    ok: boolean;
-    code?: string;
-    message: string;
-  } | null>(null);
+  const [selectedEventId, setSelectedEventId] = useState('');
+  const [pinInput, setPinInput] = useState('');
+  // Kept in memory only: a refresh locks the scanner, so a lost phone does not leave a live session behind.
+  const [session, setSession] = useState<ScannerSession | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [codeInput, setCodeInput] = useState('');
+  const [history, setHistory] = useState<ScanEntry[]>([]);
+  const [admittedCount, setAdmittedCount] = useState(0);
 
-  const eventTickets = useMemo(
-    () =>
-      scannerSession
-        ? state.tickets.filter((t) => t.eventId === scannerSession.eventId)
-        : [],
-    [state.tickets, scannerSession]
-  );
+  const eventId = selectedEventId || events[0]?.id || '';
 
-  const checkedInCount = eventTickets.filter((t) => t.status === 'checked_in').length;
-  const totalIssuedCount = eventTickets.filter((t) => t.status !== 'revoked').length;
+  const lock = (): void => {
+    setSession(null);
+    setPinInput('');
+    setHistory([]);
+    setAdmittedCount(0);
+  };
 
-  const handlePinLogin = (e: React.FormEvent) => {
+  const handlePinLogin = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const res = authenticateScannerPin(selectedEventId, pinInput);
-    if (!res.ok || !res.data) {
-      setScanResult({ ok: false, message: res.message });
-      return;
+    setLoginError(null);
+    try {
+      setSession(await login.mutateAsync({ eventId, pin: pinInput }));
+      setPinInput('');
+    } catch (error: unknown) {
+      setLoginError(errorText(error));
     }
-    setScannerSession({
-      eventId: res.data.event.id,
-      eventTitle: res.data.event.title,
-      pinLabel: res.data.pinLabel,
-    });
-    setScanResult(null);
   };
 
-  const handleCheckIn = (codeToScan: string) => {
-    if (!scannerSession) return;
-    const res = checkInTicket(scannerSession.eventId, codeToScan, scannerSession.pinLabel);
-    setScanResult({ ok: res.ok, code: res.code, message: res.message });
-    if (res.ok) setCredentialInput('');
+  const record = (entry: Omit<ScanEntry, 'id'>): void =>
+    setHistory((prev) => [{ ...entry, id: Date.now() + prev.length }, ...prev].slice(0, 8));
+
+  const handleCheckIn = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (session === null) return;
+    const code = codeInput.trim();
+    setCodeInput('');
+    try {
+      const result = await checkIn.mutateAsync({ token: session.token, code });
+      setAdmittedCount((n) => n + 1);
+      record({ ok: true, title: result.holderName, detail: `${result.tierName} · admitted` });
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.code === 'INVALID_SCANNER_TOKEN') {
+        lock();
+        setLoginError(error.message);
+        return;
+      }
+      record({ ok: false, title: error instanceof ApiError ? error.code : 'ERROR', detail: errorText(error) });
+    }
   };
+
+  const latest = history[0];
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-[#121210] text-white py-12 px-4 sm:px-8">
       <div className="max-w-2xl mx-auto space-y-8">
         <div className="border-b border-[#2A2824] pb-5 flex items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-mono text-[#D97706]">Delegated Door Terminal (DEC-024)</p>
-            <h1 className="font-display text-3xl font-bold mt-1">Gate Check-In Scanner</h1>
+            <h1 className="font-display text-3xl font-bold">Gate Check-In Scanner</h1>
             <p className="text-xs text-[#A8A29E] mt-1">
-              Isolated scanner mode. Financial balances, payout settings, and admin controls are strictly inaccessible.
+              Gate staff sign in with the event PIN only. Balances, payouts and admin controls are not reachable from here.
             </p>
           </div>
-          {scannerSession && (
+          {session !== null && (
             <button
               type="button"
-              onClick={() => {
-                setScannerSession(null);
-                setScanResult(null);
-                setPinInput('');
-              }}
+              onClick={lock}
               className="px-3 py-1.5 text-xs font-semibold border border-[#3E3B36] rounded hover:bg-[#1E1D1A] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Lock Scanner
+              Lock scanner
             </button>
           )}
         </div>
 
-        {!scannerSession ? (
-          <form
-            onSubmit={handlePinLogin}
-            className="bg-[#1E1D1A] border border-[#2E2C27] rounded-lg p-6 space-y-5"
-          >
+        {session === null ? (
+          <form onSubmit={(e) => void handlePinLogin(e)} className="bg-[#1E1D1A] border border-[#2E2C27] rounded-lg p-6 space-y-5">
             <div>
-              <label className="block text-xs font-semibold text-[#D6D0C6] mb-1.5">Assigned Event</label>
+              <label htmlFor="scanner-event" className="block text-xs font-semibold text-[#D6D0C6] mb-1.5">Event</label>
               <select
-                value={selectedEventId}
+                id="scanner-event"
+                value={eventId}
                 onChange={(e) => setSelectedEventId(e.target.value)}
                 className="w-full px-3 py-2.5 text-sm bg-[#121210] border border-[#3E3B36] rounded-md text-white"
               >
-                {state.events
-                  .filter((e) => e.status === 'published' || e.status === 'suspended')
-                  .map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.title} ({e.city})
-                    </option>
-                  ))}
+                {events.map((ev) => (
+                  <option key={ev.id} value={ev.id}>{ev.title} ({ev.city})</option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#D6D0C6] mb-1.5">
-                Time-Bound Scanner PIN
-              </label>
+              <label htmlFor="scanner-pin" className="block text-xs font-semibold text-[#D6D0C6] mb-1.5">Scanner PIN</label>
               <input
+                id="scanner-pin"
                 type="password"
+                inputMode="numeric"
+                autoComplete="off"
                 required
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
-                placeholder="Enter 4-digit PIN (seeded for Eko Brass: 3601)"
                 className="w-full px-3 py-2.5 text-sm font-mono tracking-widest bg-[#121210] border border-[#3E3B36] rounded-md text-white"
               />
             </div>
-
-            {scanResult && !scanResult.ok && (
-              <div className="p-3 text-xs bg-[#450A0A] border border-[#991B1B] text-[#FCA5A5] rounded">
-                {scanResult.message}
-              </div>
+            {loginError !== null && (
+              <div role="alert" className="p-3 text-xs bg-[#450A0A] border border-[#991B1B] text-[#FCA5A5] rounded">{loginError}</div>
             )}
-
             <button
               type="submit"
-              className="w-full py-3 text-sm font-semibold bg-[#B45309] hover:bg-[#92400E] text-white rounded-md cursor-pointer"
+              disabled={login.isPending || eventId === ''}
+              className="w-full py-3 text-sm font-semibold bg-[#B45309] hover:bg-[#92400E] disabled:opacity-50 text-white rounded-md cursor-pointer"
             >
-              Unlock Gate Scanner
+              Unlock scanner
             </button>
           </form>
         ) : (
           <div className="space-y-6">
             <div className="bg-[#1E1D1A] border border-[#2E2C27] rounded-lg p-6 flex items-center justify-between gap-4">
               <div>
-                <p className="text-xs text-[#A8A29E]">{scannerSession.pinLabel}</p>
-                <h2 className="font-display text-xl font-bold text-white mt-0.5">
-                  {scannerSession.eventTitle}
-                </h2>
+                <p className="text-xs text-[#A8A29E]">{formatDateTime(session.event.startAt)} · {session.event.venue}</p>
+                <h2 className="font-display text-xl font-bold mt-0.5">{session.event.title}</h2>
               </div>
               <div className="text-right">
-                <p className="text-xs text-[#A8A29E]">Checked In</p>
-                <p className="font-mono text-2xl font-bold tabular-nums text-white">
-                  {checkedInCount} / {totalIssuedCount}
-                </p>
+                <p className="text-xs text-[#A8A29E]">Admitted on this device</p>
+                <p className="font-mono text-2xl font-bold tabular-nums">{admittedCount}</p>
               </div>
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleCheckIn(credentialInput);
-              }}
-              className="bg-[#1E1D1A] border border-[#2E2C27] rounded-lg p-6 space-y-4"
-            >
-              <label className="block text-xs font-semibold text-[#D6D0C6]">
-                Scan or Enter Ticket Credential Code
-              </label>
+            <form onSubmit={(e) => void handleCheckIn(e)} className="bg-[#1E1D1A] border border-[#2E2C27] rounded-lg p-6 space-y-3">
+              <label htmlFor="scanner-code" className="block text-xs font-semibold text-[#D6D0C6]">Ticket code</label>
+              <p className="text-xs text-[#A8A29E]">Scan with a barcode scanner, or type or paste the code under the QR.</p>
               <div className="flex gap-3">
                 <input
+                  id="scanner-code"
                   type="text"
                   required
-                  value={credentialInput}
-                  onChange={(e) => setCredentialInput(e.target.value)}
-                  placeholder="360-T-1-..."
+                  autoFocus
+                  autoComplete="off"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
                   className="flex-1 px-3 py-2.5 text-sm font-mono bg-[#121210] border border-[#3E3B36] rounded-md text-white"
                 />
                 <button
                   type="submit"
-                  className="px-5 py-2.5 text-sm font-semibold bg-[#B45309] hover:bg-[#92400E] text-white rounded-md inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                  disabled={checkIn.isPending}
+                  className="px-5 py-2.5 text-sm font-semibold bg-[#B45309] hover:bg-[#92400E] disabled:opacity-50 text-white rounded-md inline-flex items-center gap-2 cursor-pointer"
                 >
                   <QrCode className="w-4 h-4" />
-                  Validate Ticket
+                  Check in
                 </button>
               </div>
             </form>
 
-            {scanResult && (
+            {latest !== undefined && (
               <div
+                role="status"
                 className={`p-5 rounded-lg border flex items-start gap-3 ${
-                  scanResult.ok
-                    ? 'bg-[#052E16] border-[#166534] text-[#86EFAC]'
-                    : 'bg-[#450A0A] border-[#991B1B] text-[#FCA5A5]'
+                  latest.ok ? 'bg-[#052E16] border-[#166534] text-[#86EFAC]' : 'bg-[#450A0A] border-[#991B1B] text-[#FCA5A5]'
                 }`}
               >
-                {scanResult.ok ? (
-                  <CheckCircle2 className="w-6 h-6 shrink-0" />
-                ) : (
-                  <XCircle className="w-6 h-6 shrink-0" />
-                )}
+                {latest.ok ? <CheckCircle2 className="w-6 h-6 shrink-0" /> : <XCircle className="w-6 h-6 shrink-0" />}
                 <div>
-                  <p className="font-mono text-sm font-bold">{scanResult.code || 'ERROR'}</p>
-                  <p className="text-sm mt-0.5">{scanResult.message}</p>
+                  <p className="text-lg font-bold">{latest.title}</p>
+                  <p className="text-sm mt-0.5">{latest.detail}</p>
                 </div>
               </div>
             )}
 
-            {/* Event Ticket Quick-Scan Roster for Sandbox Testing */}
-            <div className="bg-[#1E1D1A] border border-[#2E2C27] rounded-lg overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#2E2C27] text-xs font-semibold text-[#D6D0C6]">
-                Event Ticket Credentials (Click Scan to test atomic single check-in)
-              </div>
-              <div className="divide-y divide-[#2E2C27]">
-                {eventTickets.length === 0 ? (
-                  <div className="p-6 text-xs text-[#A8A29E]">No tickets issued for this event yet.</div>
-                ) : (
-                  eventTickets.map((t) => (
-                    <div key={t.id} className="px-5 py-3.5 flex items-center justify-between gap-4 text-xs">
-                      <div>
-                        <p className="font-mono font-semibold text-white">{t.credentialCode}</p>
-                        <p className="text-[#A8A29E]">
-                          {t.holderName} · {t.tierName} · Status:{' '}
-                          <span className="uppercase font-semibold">{t.status}</span>
-                          {t.checkedInAt ? ` (${formatDateTime(t.checkedInAt)})` : ''}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCheckIn(t.credentialCode)}
-                        className="px-3 py-1.5 font-semibold bg-[#2E2C27] hover:bg-[#3E3B36] text-white rounded cursor-pointer whitespace-nowrap"
-                      >
-                        Simulate Scan
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            {history.length > 1 && (
+              <ul className="bg-[#1E1D1A] border border-[#2E2C27] rounded-lg divide-y divide-[#2E2C27] text-xs">
+                {history.slice(1).map((h) => (
+                  <li key={h.id} className="px-5 py-3 flex items-center justify-between gap-4">
+                    <span className={h.ok ? 'text-[#86EFAC]' : 'text-[#FCA5A5]'}>{h.title}</span>
+                    <span className="text-[#A8A29E]">{h.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </div>
