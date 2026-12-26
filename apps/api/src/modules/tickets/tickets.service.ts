@@ -74,11 +74,8 @@ export async function issueTickets(executor: DbExecutor, config: AppConfig, inpu
   return executor.insert(tickets).values(rows).returning();
 }
 
-export interface TicketView {
-  ticket: Ticket;
-  qrPayload: string;
-  event: { title: string; startAt: string; endAt: string; venue: string; city: string; timezone: string; status: string };
-}
+import type { TicketView } from '@360events/shared';
+export type { TicketView };
 
 export class TicketsService {
   constructor(private readonly deps: ServiceDeps) {}
