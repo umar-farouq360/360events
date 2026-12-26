@@ -27,8 +27,8 @@ export function getMigrationsFolder(): string {
 // The single .env lives at the repository root (docker-compose reads it too).
 config({ path: path.join(findRepoRoot(), '.env'), quiet: true });
 
-const LOCAL_DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/threesixty_events';
-const LOCAL_TEST_DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/threesixty_events_test';
+const LOCAL_DATABASE_URL = 'postgres://postgres:postgres@localhost:5433/threesixty_events';
+const LOCAL_TEST_DATABASE_URL = 'postgres://postgres:postgres@localhost:5433/threesixty_events_test';
 
 const urlSchema = z.string().url();
 

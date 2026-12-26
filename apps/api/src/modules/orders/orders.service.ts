@@ -24,15 +24,8 @@ import { currentFeeConfig } from '../policy/policy.service';
 import { abandonOpenAttempts, fulfilOrder, lockTiers, type OrderRow } from './fulfillment';
 import { orderToDto } from './order.mapper';
 
-export interface OrderQuote {
-  eventId: string;
-  items: OrderLineItem[];
-  subtotalKobo: number;
-  feeKobo: number;
-  totalKobo: number;
-  feePercentageBps: number;
-  currency: 'NGN';
-}
+import type { OrderQuote } from '@360events/shared';
+export type { OrderQuote };
 
 interface Prepared {
   quote: OrderQuote;

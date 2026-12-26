@@ -314,3 +314,23 @@ export interface ApiErrorBody {
     details?: unknown;
   };
 }
+
+/** Server-computed price for a cart; the browser never calculates money. */
+export interface OrderQuote {
+  eventId: string;
+  items: OrderLineItem[];
+  subtotalKobo: number;
+  feeKobo: number;
+  totalKobo: number;
+  feePercentageBps: number;
+  currency: 'NGN';
+}
+
+export type PaymentOutcome =
+  | 'confirmed'
+  | 'already_processed'
+  | 'not_successful'
+  | 'unknown_reference'
+  | 'amount_mismatch'
+  | 'unfulfillable_refunded'
+  | 'duplicate_refunded';
