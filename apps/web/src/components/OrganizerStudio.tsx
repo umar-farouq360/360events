@@ -2,7 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { Plus, CheckCircle2, KeyRound, CalendarClock, XCircle, Building2, UserCheck } from 'lucide-react';
 import { usePlatform } from '../services/platformStore';
 import { EventItem } from '../types/domain';
-import { formatDateTime, formatNaira, NIGERIAN_BANKS } from '../lib/money';
+import { formatDateTime, formatNaira } from '../lib/money';
+import { useCurrentUser } from '../api/auth';
+import { errorText } from '../api/client';
+import { useBanks, useMyApplication, useResolveNuban, useSubmitApplication } from '../api/organizer';
 
 interface OrganizerStudioProps {
   onOpenAuth: () => void;
@@ -15,10 +18,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
 }) => {
   const {
     state,
-    currentUser,
     activeSettlementConfig,
-    resolveNuban,
-    submitOrganizerApplication,
     createEventDraft,
     updateEventLowRisk,
     submitEventForReview,
@@ -28,6 +28,12 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
     createScannerPin,
     revokeScannerPin,
   } = usePlatform();
+  // Onboarding runs on the real API; the events, finance and PIN tabs below still use the old store.
+  const currentUser = useCurrentUser().data ?? null;
+  const banks = useBanks().data ?? [];
+  const resolveMutation = useResolveNuban();
+  const submitMutation = useSubmitApplication();
+  const applicationQuery = useMyApplication(currentUser !== null);
 
   const [tab, setTab] = useState<'events' | 'finance' | 'pins'>('events');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -43,12 +49,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const [tin, setTin] = useState('');
   const [bankCode, setBankCode] = useState('058');
   const [accountNumber, setAccountNumber] = useState('');
-  const [nubanPreview, setNubanPreview] = useState<{
-    ok: boolean;
-    resolvedName: string;
-    bankName: string;
-    matches: boolean;
-  } | null>(null);
+  const [nubanPreview, setNubanPreview] = useState<{ resolvedName: string } | null>(null);
 
   // Create Draft modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -77,11 +78,6 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   // Scanner PIN state
   const [pinEventId, setPinEventId] = useState('');
   const [pinLabel, setPinLabel] = useState('Main Door Ushers');
-
-  const myApplications = useMemo(
-    () => (currentUser ? state.organizerApplications.filter((a) => a.userId === currentUser.id) : []),
-    [state.organizerApplications, currentUser]
-  );
 
   const myEvents = useMemo(
     () => (currentUser ? state.events.filter((e) => e.organizerId === currentUser.id) : []),
@@ -130,47 +126,34 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const isApprovedOrganizer =
     currentUser.roles.includes('organizer') && currentUser.organizerStatus === 'active';
 
-  const handleLookupNuban = () => {
-    const expected = accountType === 'business' ? businessName : legalName || currentUser.name;
-    const res = resolveNuban(bankCode, accountNumber, expected);
-    setNubanPreview(res);
+  const handleLookupNuban = async (): Promise<void> => {
+    setNubanPreview(null);
+    try {
+      const { accountName } = await resolveMutation.mutateAsync({ bankCode, accountNumber });
+      setNubanPreview({ resolvedName: accountName });
+      setFeedback(null);
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+    }
   };
 
-  const handleSubmitApplication = (e: React.FormEvent) => {
+  const handleSubmitApplication = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const expected = accountType === 'business' ? businessName : legalName || currentUser.name;
-    const nuban = resolveNuban(bankCode, accountNumber, expected);
-    if (!nuban.ok) {
-      setFeedback({ ok: false, text: 'Enter a valid 10-digit NUBAN account number.' });
-      return;
+    const base = { legalName: legalName || currentUser.name, phone, bankCode, accountNumber };
+    try {
+      await submitMutation.mutateAsync(
+        accountType === 'business'
+          ? { ...base, accountType, businessName, cacNumber, tin }
+          : { ...base, accountType, dob, nin },
+      );
+      setFeedback({ ok: true, text: 'Application sent. An admin will review it and email you.' });
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
     }
-    if (!nuban.matches) {
-      setFeedback({
-        ok: false,
-        text: `NUBAN resolved to "${nuban.resolvedName}" which does not match your legal/business name (DEC-011).`,
-      });
-      return;
-    }
-    const res = submitOrganizerApplication({
-      accountType,
-      legalName: legalName || currentUser.name,
-      businessName: accountType === 'business' ? businessName : undefined,
-      phone,
-      dob: accountType === 'individual' ? dob : undefined,
-      nin: accountType === 'individual' ? nin : undefined,
-      cacNumber: accountType === 'business' ? cacNumber : undefined,
-      tin: accountType === 'business' ? tin : undefined,
-      bankCode,
-      bankName: nuban.bankName,
-      accountNumber,
-      resolvedAccountName: nuban.resolvedName,
-      nubanVerified: true,
-    });
-    setFeedback({ ok: res.ok, text: res.message });
   };
 
   if (!isApprovedOrganizer) {
-    const latestApp = myApplications[0];
+    const latestApp = applicationQuery.data ?? undefined;
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-8 py-10 space-y-8">
         <div className="border-b border-[#E6E2DC] pb-5">
@@ -214,7 +197,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
         )}
 
         <form
-          onSubmit={handleSubmitApplication}
+          onSubmit={(e) => void handleSubmitApplication(e)}
           className="bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-5"
         >
           <div className="flex items-center gap-2 p-1 bg-[#F7F5F2] rounded-md w-fit">
@@ -338,7 +321,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                   onChange={(e) => setBankCode(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-[#E6E2DC] rounded-md bg-white"
                 >
-                  {NIGERIAN_BANKS.map((b) => (
+                  {banks.map((b) => (
                     <option key={b.code} value={b.code}>
                       {b.name}
                     </option>
@@ -359,23 +342,15 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
               </div>
               <button
                 type="button"
-                onClick={handleLookupNuban}
+                onClick={() => void handleLookupNuban()}
                 className="px-4 py-2 text-xs font-semibold border border-[#E6E2DC] rounded-md hover:bg-[#F7F5F2] cursor-pointer"
               >
                 Verify NUBAN Name
               </button>
             </div>
             {nubanPreview && (
-              <div
-                className={`p-3 text-xs rounded border ${
-                  nubanPreview.ok && nubanPreview.matches
-                    ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
-                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-                }`}
-              >
-                {nubanPreview.ok
-                  ? `Resolved Account Name: ${nubanPreview.resolvedName} (${nubanPreview.matches ? 'Matches Applicant' : 'Name Mismatch'})`
-                  : 'Invalid 10-digit account number.'}
+              <div className="p-3 text-xs rounded border bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]">
+                Account name: {nubanPreview.resolvedName}. It must match your legal or business name, or the application is rejected.
               </div>
             )}
           </div>
