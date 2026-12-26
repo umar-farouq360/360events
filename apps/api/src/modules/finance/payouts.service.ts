@@ -21,16 +21,8 @@ type PayoutRow = typeof payouts.$inferSelect;
 const SYSTEM_CTX: RequestContext = { ip: 'system', userAgent: null };
 const OPEN_PRE_EVENT: PayoutStatus[] = ['pending', 'eligible', 'processing', 'on_hold', 'failed'];
 
-export interface EventFinancials {
-  eventId: string;
-  grossSalesKobo: number;
-  platformFeesKobo: number;
-  refundsDeductedKobo: number;
-  /** What we still owe the organizer for this event right now (can be negative after post-payout refunds). */
-  payableKobo: number;
-  paidOutKobo: number;
-  inFlightKobo: number;
-}
+import type { EventFinancials } from '@360events/shared';
+export type { EventFinancials };
 
 const num = (value: string | null | undefined): number => Number(value ?? 0);
 
