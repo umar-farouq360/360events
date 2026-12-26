@@ -142,7 +142,6 @@ function AppShell() {
         open={authModalOpen}
         initialMode={authModalMode}
         onClose={() => setAuthModalOpen(false)}
-        onOpenInbox={() => setInboxOpen(true)}
       />
 
       <OtpInboxDrawer open={inboxOpen} onClose={() => setInboxOpen(false)} />

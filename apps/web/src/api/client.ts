@@ -35,3 +35,15 @@ export async function api<T>(path: string, { method = 'GET', body, signal }: Req
   }
   return payload as T;
 }
+
+/** Plain-language text for any failure, including the field messages the API sends for invalid input. */
+export function errorText(error: unknown): string {
+  if (!(error instanceof ApiError)) return 'Something went wrong. Try again.';
+  if (error.code === 'VALIDATION_ERROR' && Array.isArray(error.details)) {
+    const messages = error.details
+      .map((d: unknown) => (typeof d === 'object' && d !== null && 'message' in d ? String((d as { message: unknown }).message) : ''))
+      .filter((m) => m !== '');
+    if (messages.length > 0) return messages.join(' ');
+  }
+  return error.message;
+}

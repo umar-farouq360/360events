@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { loginSchema, PublicUser } from '@360events/shared';
+import type { LoginInput, OtpRequestInput, OtpVerifyInput, PasswordResetInput, PublicUser, RegisterInput } from '@360events/shared';
 import { api, ApiError } from './client';
 
 const ME = ['auth', 'me'] as const;
@@ -22,7 +22,7 @@ export function useCurrentUser() {
 export function useLogin() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: (typeof loginSchema)['_output']) =>
+    mutationFn: (body: LoginInput) =>
       api<{ user: PublicUser }>('/auth/login', { method: 'POST', body }),
     onSuccess: ({ user }) => client.setQueryData(ME, user),
   });
@@ -38,4 +38,29 @@ export function useLogout() {
       client.setQueryData(ME, null);
     },
   });
+}
+
+export function useRegister() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: RegisterInput) => api<{ user: PublicUser }>('/auth/register', { method: 'POST', body }),
+    onSuccess: ({ user }) => client.setQueryData(ME, user),
+  });
+}
+
+export function useRequestOtp() {
+  return useMutation({ mutationFn: (body: OtpRequestInput) => api<{ ok: true }>('/auth/otp/request', { method: 'POST', body }) });
+}
+
+export function useVerifyOtp() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: OtpVerifyInput) => api<{ ok: true }>('/auth/otp/verify', { method: 'POST', body }),
+    // The server now marks the email verified, so reload who is signed in.
+    onSuccess: () => client.invalidateQueries({ queryKey: ME }),
+  });
+}
+
+export function useResetPassword() {
+  return useMutation({ mutationFn: (body: PasswordResetInput) => api<{ ok: true }>('/auth/password/reset', { method: 'POST', body }) });
 }

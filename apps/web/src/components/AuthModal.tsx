@@ -1,28 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { X, MailCheck, ShieldCheck } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
+import { useCurrentUser, useLogin, useRegister, useRequestOtp, useResetPassword, useVerifyOtp } from '../api/auth';
+import { errorText } from '../api/client';
 
 interface AuthModalProps {
   open: boolean;
   initialMode?: 'login' | 'register' | 'verify' | 'recover';
   onClose: () => void;
-  onOpenInbox: () => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({
-  open,
-  initialMode = 'login',
-  onClose,
-  onOpenInbox,
-}) => {
-  const {
-    currentUser,
-    register,
-    login,
-    requestEmailOtp,
-    verifyEmailOtp,
-    resetPasswordWithOtp,
-  } = usePlatform();
+export const AuthModal: React.FC<AuthModalProps> = ({ open, initialMode = 'login', onClose }) => {
+  const currentUser = useCurrentUser().data ?? null;
+  const loginMutation = useLogin();
+  const registerMutation = useRegister();
+  const requestOtpMutation = useRequestOtp();
+  const verifyOtpMutation = useVerifyOtp();
+  const resetMutation = useResetPassword();
 
   const [mode, setMode] = useState<'login' | 'register' | 'verify' | 'recover'>(initialMode);
   const [name, setName] = useState('');
@@ -43,56 +36,62 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   if (!open) return null;
 
   const targetVerifyEmail = email || currentUser?.email || '';
+  const fail = (error: unknown): void => setFeedback({ ok: false, text: errorText(error) });
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const res = login(email, password);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
-      if (res.data && !res.data.emailVerifiedAt) {
-        setMode('verify');
-      } else {
-        onClose();
-      }
+    try {
+      const { user } = await loginMutation.mutateAsync({ email, password });
+      setFeedback(null);
+      if (user.emailVerifiedAt === null) setMode('verify');
+      else onClose();
+    } catch (error: unknown) {
+      fail(error);
     }
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const res = register(name, email, password, phone);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
+    try {
+      await registerMutation.mutateAsync({ name, email, password, ...(phone.trim() === '' ? {} : { phone: phone.trim() }) });
+      setFeedback({ ok: true, text: 'Account created. We emailed you a 6-digit code.' });
       setMode('verify');
+    } catch (error: unknown) {
+      fail(error);
     }
   };
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const res = verifyEmailOtp(targetVerifyEmail, otpCode);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
+    try {
+      await verifyOtpMutation.mutateAsync({ email: targetVerifyEmail, purpose: 'verify_email', code: otpCode });
       onClose();
+    } catch (error: unknown) {
+      fail(error);
     }
   };
 
-  const handleSendOtp = (purpose: 'verify_email' | 'reset_password') => {
-    if (!targetVerifyEmail.trim()) {
+  const handleSendOtp = async (purpose: 'verify_email' | 'reset_password'): Promise<void> => {
+    if (targetVerifyEmail.trim() === '') {
       setFeedback({ ok: false, text: 'Enter your email address first.' });
       return;
     }
-    const res = requestEmailOtp(targetVerifyEmail, purpose);
-    setFeedback({
-      ok: res.ok,
-      text: `${res.message} (Preview OTP: ${res.data?.otpCode})`,
-    });
+    try {
+      await requestOtpMutation.mutateAsync({ email: targetVerifyEmail, purpose });
+      setFeedback({ ok: true, text: 'If that email has an account, a 6-digit code is on its way.' });
+    } catch (error: unknown) {
+      fail(error);
+    }
   };
 
-  const handleResetPassword = (e: React.FormEvent) => {
+  const handleResetPassword = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const res = resetPasswordWithOtp(targetVerifyEmail, otpCode, newPassword);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
+    try {
+      await resetMutation.mutateAsync({ email: targetVerifyEmail, code: otpCode, newPassword });
+      setFeedback({ ok: true, text: 'Password changed. Sign in with the new password.' });
       setMode('login');
+    } catch (error: unknown) {
+      fail(error);
     }
   };
 
@@ -306,13 +305,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <MailCheck className="w-3.5 h-3.5" />
                 Send OTP Code
               </button>
-              <button
-                type="button"
-                onClick={onOpenInbox}
-                className="text-xs font-semibold text-[#B45309] hover:underline cursor-pointer"
-              >
-                Open Verification Inbox
-              </button>
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#161513] mb-1">6-Digit OTP Code</label>
@@ -356,13 +348,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="px-3 py-1.5 text-xs font-semibold border border-[#E6E2DC] rounded hover:bg-[#F7F5F2] cursor-pointer"
               >
                 Request Reset OTP
-              </button>
-              <button
-                type="button"
-                onClick={onOpenInbox}
-                className="text-xs font-semibold text-[#B45309] hover:underline cursor-pointer"
-              >
-                Open Verification Inbox
               </button>
             </div>
             <div>

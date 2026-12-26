@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Search, X } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
+import { usePublicEvents } from '../api/events';
 import { EventItem } from '../types/domain';
 import { formatNaira, formatShortDate } from '../lib/money';
 
@@ -25,36 +25,36 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onSelectEvent,
   onGoOrganizer,
 }) => {
-  const { state } = usePlatform();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'All' | EventItem['category']>('All');
   const [city, setCity] = useState<'All' | EventItem['city']>('All');
   const [pricingFilter, setPricingFilter] = useState<'all' | 'free' | 'paid'>('all');
   const [policyModal, setPolicyModal] = useState<'privacy' | 'refund' | 'terms' | null>(null);
 
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // The server applies search, category and city (and only ever returns public events); price is filtered here.
+  const { data: eventsPage, isPending, isError, refetch } = usePublicEvents({
+    pageSize: 100,
+    ...(debouncedSearch === '' ? {} : { q: debouncedSearch }),
+    ...(category === 'All' ? {} : { category }),
+    ...(city === 'All' ? {} : { city }),
+  });
+
   const discoverableEvents = useMemo(() => {
-    return state.events.filter((ev) => {
-      // Only published (or suspended shown clearly as unavailable) appear publicly; unapproved drafts stay hidden
-      if (ev.status !== 'published' && ev.status !== 'suspended') return false;
-      if (category !== 'All' && ev.category !== category) return false;
-      if (city !== 'All' && ev.city !== city) return false;
+    return (eventsPage?.items ?? []).filter((ev) => {
       const minPrice = Math.min(...ev.tiers.map((t) => t.priceKobo));
       if (pricingFilter === 'free' && minPrice > 0) return false;
       if (pricingFilter === 'paid' && minPrice === 0 && ev.tiers.every((t) => t.priceKobo === 0)) {
         return false;
       }
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        return (
-          ev.title.toLowerCase().includes(q) ||
-          ev.venue.toLowerCase().includes(q) ||
-          ev.city.toLowerCase().includes(q) ||
-          ev.category.toLowerCase().includes(q)
-        );
-      }
       return true;
     });
-  }, [state.events, category, city, pricingFilter, search]);
+  }, [eventsPage, pricingFilter]);
 
   const getStartingPriceLabel = (ev: EventItem) => {
     const prices = ev.tiers.map((t) => t.priceKobo);
@@ -187,7 +187,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </div>
 
         {/* 3-Column Event Grid */}
-        {discoverableEvents.length === 0 ? (
+        {isPending ? (
+          <p role="status" className="py-12 text-center text-sm text-[#5C5852]">Loading events…</p>
+        ) : isError ? (
+          <div role="alert" className="bg-white border border-[#E6E2DC] rounded-lg p-12 text-center space-y-3">
+            <p className="font-display text-lg font-semibold text-[#161513]">Events could not be loaded</p>
+            <button type="button" onClick={() => void refetch()} className="text-sm font-semibold text-[#B45309] underline cursor-pointer">
+              Try again
+            </button>
+          </div>
+        ) : discoverableEvents.length === 0 ? (
           <div className="bg-white border border-[#E6E2DC] rounded-lg p-12 text-center space-y-3">
             <p className="font-display text-lg font-semibold text-[#161513]">
               No matching published events

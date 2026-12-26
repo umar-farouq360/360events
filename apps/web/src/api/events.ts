@@ -7,6 +7,7 @@ export interface EventFilters {
   category?: EventItem['category'];
   city?: EventItem['city'];
   page?: number;
+  pageSize?: number;
 }
 
 export interface Page<T> {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { usePlatform } from '../services/platformStore';
+import { useCurrentUser, useLogout } from '../api/auth';
 
 export type ActiveRoute = 'discover' | 'event' | 'customer' | 'organizer' | 'scanner' | 'admin';
 
@@ -10,7 +10,8 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenAuth }) => {
-  const { currentUser, logout } = usePlatform();
+  const currentUser = useCurrentUser().data ?? null;
+  const logoutMutation = useLogout();
 
   const navLinkClass = (isActive: boolean) =>
     `text-sm font-medium transition-colors whitespace-nowrap shrink-0 pb-0.5 border-b-2 ${
@@ -72,7 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenA
           {currentUser ? (
             <button
               type="button"
-              onClick={logout}
+              onClick={() => logoutMutation.mutate()}
               className="px-4 py-2 text-xs font-semibold text-white bg-[#121210] hover:bg-[#2A2824] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Sign Out
