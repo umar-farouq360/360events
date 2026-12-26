@@ -162,3 +162,25 @@ export const auditLogs = pgTable(
     index('audit_logs_created_at_idx').on(t.createdAt),
   ],
 );
+
+/** DEC-009: a hold freezes payouts for one organizer or one event until an admin releases it. */
+export const balanceHolds = pgTable(
+  'balance_holds',
+  {
+    id: pk(),
+    organizerId: uuid('organizer_id').references(() => users.id),
+    eventId: uuid('event_id').references(() => events.id),
+    reason: text('reason').notNull(),
+    placedBy: uuid('placed_by')
+      .notNull()
+      .references(() => users.id),
+    placedAt: timestamptz('placed_at').notNull().defaultNow(),
+    releasedBy: uuid('released_by').references(() => users.id),
+    releasedAt: timestamptz('released_at'),
+    releaseReason: text('release_reason'),
+  },
+  (t) => [
+    check('balance_holds_one_target_chk', sql`(${t.organizerId} IS NULL) <> (${t.eventId} IS NULL)`),
+    index('balance_holds_active_idx').on(t.organizerId, t.eventId).where(sql`${t.releasedAt} IS NULL`),
+  ],
+);

@@ -6,3 +6,4 @@ export * from './format';
 export * from './identity';
 export * from './state-machines';
 export * from './schemas';
+export * from './payout-policy';

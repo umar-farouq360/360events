@@ -1,12 +1,13 @@
-import { and, count, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   assertTransition,
   formatNaira,
+  meetsPayoutThreshold,
   PAYOUT_TRANSITIONS,
   type PayoutRecord,
   type PayoutStatus,
 } from '@360events/shared';
-import { events, ledgerEntries, organizerApplications, payouts, users } from '../../db/schema';
+import { balanceHolds, events, ledgerEntries, organizerApplications, payouts, users } from '../../db/schema';
 import { AfterCommit } from '../../lib/after-commit';
 import { recordAudit, type DbExecutor, type RequestContext } from '../../lib/audit';
 import { conflict, notFound } from '../../lib/errors';
@@ -141,8 +142,11 @@ export class PayoutsService {
       const fin = await eventFinancials(this.db, event.id);
       const payable = fin.payableKobo;
       const amount = milestone === 'pre_event' ? Math.floor((payable * settlement.preEventCapPercent) / 100) : payable;
-      if (amount <= 0) return;
-      if (milestone === 'pre_event' && amount < settlement.minimumPayoutKobo) return;
+      if (!meetsPayoutThreshold(milestone, amount, settlement.minimumPayoutKobo)) return;
+      if (await this.activeHold(this.db, event.organizerId, event.id)) {
+        this.deps.logger.warn({ eventId: event.id }, 'payout skipped: balance is on hold');
+        return;
+      }
 
       const inserted = await this.db
         .insert(payouts)
@@ -182,6 +186,56 @@ export class PayoutsService {
     return { created };
   }
 
+  /* ───────────── balance holds (DEC-009) ───────────── */
+
+  /** True while an unreleased hold covers this organizer or this event. */
+  private async activeHold(db: DbExecutor, organizerId: string, eventId: string): Promise<boolean> {
+    const rows = await db
+      .select({ id: balanceHolds.id })
+      .from(balanceHolds)
+      .where(and(isNull(balanceHolds.releasedAt), or(eq(balanceHolds.organizerId, organizerId), eq(balanceHolds.eventId, eventId))))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async placeHold(admin: AuthUser, target: { organizerId?: string; eventId?: string }, reason: string, ctx: RequestContext) {
+    return this.db.transaction(async (tx) => {
+      if (target.eventId !== undefined) {
+        const [event] = await tx.select({ id: events.id }).from(events).where(eq(events.id, target.eventId)).limit(1);
+        if (event === undefined) throw notFound('Event not found.');
+      } else if (target.organizerId !== undefined) {
+        const [organizer] = await tx.select({ id: users.id }).from(users).where(eq(users.id, target.organizerId)).limit(1);
+        if (organizer === undefined) throw notFound('Organizer not found.');
+      }
+      const [hold] = await tx
+        .insert(balanceHolds)
+        .values({ organizerId: target.organizerId ?? null, eventId: target.eventId ?? null, reason, placedBy: admin.id })
+        .returning();
+      if (hold === undefined) throw new Error('hold insert failed');
+      await recordAudit(tx, { actorId: admin.id, actorLabel: 'admin', permission: 'finance:payout:approve', action: 'balance.held', entityType: 'balance_hold', entityId: hold.id, justification: reason }, ctx);
+      // Anything already waiting for approval is frozen too; money already sent cannot be recalled.
+      await tx
+        .update(payouts)
+        .set({ status: 'on_hold', holdReason: reason })
+        .where(and(inArray(payouts.status, ['eligible', 'pending']), target.eventId !== undefined ? eq(payouts.eventId, target.eventId) : eq(payouts.organizerId, target.organizerId ?? '')));
+      return hold;
+    });
+  }
+
+  async releaseHold(admin: AuthUser, holdId: string, reason: string, ctx: RequestContext): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [hold] = await tx.select().from(balanceHolds).where(eq(balanceHolds.id, holdId)).limit(1).for('update');
+      if (hold === undefined) throw notFound('Hold not found.');
+      if (hold.releasedAt !== null) throw conflict('INVALID_STATE', 'This hold was already released.');
+      await tx.update(balanceHolds).set({ releasedAt: new Date(this.deps.now()), releasedBy: admin.id, releaseReason: reason }).where(eq(balanceHolds.id, holdId));
+      await recordAudit(tx, { actorId: admin.id, actorLabel: 'admin', permission: 'finance:payout:approve', action: 'balance.released', entityType: 'balance_hold', entityId: holdId, justification: reason }, ctx);
+    });
+  }
+
+  async listHolds(): Promise<Array<typeof balanceHolds.$inferSelect>> {
+    return this.db.select().from(balanceHolds).orderBy(desc(balanceHolds.placedAt)).limit(200);
+  }
+
   /* ───────────── admin decisions ───────────── */
 
   async approve(admin: AuthUser, payoutId: string, ctx: RequestContext): Promise<PayoutRecord> {
@@ -191,6 +245,9 @@ export class PayoutsService {
       if (payout === undefined) throw notFound('Payout not found.');
       if (payout.status !== 'eligible' && payout.status !== 'failed') {
         throw conflict('INVALID_STATE', `A payout that is ${payout.status.replaceAll('_', ' ')} cannot be approved.`);
+      }
+      if (await this.activeHold(tx, payout.organizerId, payout.eventId)) {
+        throw conflict('BALANCE_HELD', 'This balance is on hold. Release the hold before approving a payout.');
       }
       // Re-check against the ledger NOW: refunds since it became eligible may have reduced what is owed.
       const payable = await eventLiabilityBalance(tx, payout.eventId, 'organizer_payable_liability');
@@ -263,6 +320,11 @@ export class PayoutsService {
   async disburse(payoutId: string): Promise<'paid' | 'pending' | 'failed' | 'skipped' | 'outcome_unknown'> {
     const [payout] = await this.db.select().from(payouts).where(eq(payouts.id, payoutId)).limit(1);
     if (payout === undefined || payout.status !== 'processing' || payout.transferRef !== null) return 'skipped';
+    if (await this.activeHold(this.db, payout.organizerId, payout.eventId)) {
+      // A hold placed after approval stops the transfer before any money moves; the ledger posting is reversed by the failure path.
+      await this.markFailed(payoutId, 'Balance placed on hold after approval.');
+      return 'failed';
+    }
     const bank = await this.bankDetails(payout.organizerId);
     if (bank === undefined) {
       await this.markFailed(payoutId, 'Organizer has no approved bank details.');
