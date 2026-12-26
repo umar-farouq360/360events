@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { QrCode, Receipt, LifeBuoy, UserX, ShieldAlert, CheckCircle2 } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
+import { useCurrentUser } from '../api/auth';
+import { errorText } from '../api/client';
+import { useClaimRescheduleRefund, useCreateSupportCase, useDeleteAccount, useMyOrders, useMyTickets, useSupportCases } from '../api/portal';
 import { formatDateTime, formatNaira, formatShortDate } from '../lib/money';
 import { QrCodeGraphic } from './QrCodeGraphic';
 
@@ -13,13 +15,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   onOpenAuth,
   onBrowseEvents,
 }) => {
-  const {
-    state,
-    currentUser,
-    claimRescheduleRefund,
-    submitSupportCase,
-    deleteMyAccount,
-  } = usePlatform();
+  const currentUser = useCurrentUser().data ?? null;
+  const claimMutation = useClaimRescheduleRefund();
+  const supportMutation = useCreateSupportCase();
+  const deleteMutation = useDeleteAccount();
+  const myTickets = useMyTickets().data ?? [];
+  const myOrders = useMyOrders().data?.items ?? [];
+  const myCases = useSupportCases().data ?? [];
 
   const [tab, setTab] = useState<'tickets' | 'orders' | 'support' | 'account'>('tickets');
   const [subject, setSubject] = useState('');
@@ -27,21 +29,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [selectedOrderId, setSelectedOrderId] = useState('');
   const [deletePassword, setDeletePassword] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const myOrders = useMemo(
-    () => (currentUser ? state.orders.filter((o) => o.userId === currentUser.id) : []),
-    [state.orders, currentUser]
-  );
-
-  const myTickets = useMemo(
-    () => (currentUser ? state.tickets.filter((t) => t.userId === currentUser.id) : []),
-    [state.tickets, currentUser]
-  );
-
-  const myCases = useMemo(
-    () => (currentUser ? state.supportCases.filter((c) => c.userId === currentUser.id) : []),
-    [state.supportCases, currentUser]
-  );
 
   if (!currentUser) {
     return (
@@ -61,28 +48,41 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     );
   }
 
-  const handleClaimReschedule = (orderId: string) => {
-    const res = claimRescheduleRefund(orderId);
-    setFeedback({ ok: res.ok, text: res.message });
-  };
-
-  const handleSupportSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const ord = myOrders.find((o) => o.id === selectedOrderId);
-    const res = submitSupportCase(subject, message, ord?.id, ord?.eventId);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
-      setSubject('');
-      setMessage('');
-      setSelectedOrderId('');
+  const handleClaimReschedule = async (orderId: string): Promise<void> => {
+    try {
+      await claimMutation.mutateAsync(orderId);
+      setFeedback({ ok: true, text: 'Refund requested. We will email you when it is processed.' });
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
     }
   };
 
-  const handleDeleteAccount = (e: React.FormEvent) => {
+  const handleSupportSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    const res = deleteMyAccount(deletePassword);
-    setFeedback({ ok: res.ok, text: res.message });
-    setDeletePassword('');
+    const order = myOrders.find((o) => o.id === selectedOrderId);
+    try {
+      await supportMutation.mutateAsync({
+        subject,
+        message,
+        ...(order === undefined ? {} : { orderId: order.id, eventId: order.eventId }),
+      });
+      setFeedback({ ok: true, text: 'Support case sent.' });
+      setSubject('');
+      setMessage('');
+      setSelectedOrderId('');
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+    }
+  };
+
+  const handleDeleteAccount = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    try {
+      await deleteMutation.mutateAsync(deletePassword);
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+      setDeletePassword('');
+    }
   };
 
   return (
@@ -154,8 +154,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {myTickets.map((tkt) => {
-                const ev = state.events.find((e) => e.id === tkt.eventId);
+              {myTickets.map((view) => {
+                const tkt = view.ticket;
+                const ev = view.event;
                 return (
                   <div
                     key={tkt.id}
@@ -202,7 +203,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
                     <div className="shrink-0">
                       <QrCodeGraphic
-                        payload={JSON.stringify({ code: tkt.credentialCode, sig: tkt.signature })}
+                        payload={view.qrPayload}
                         size={128}
                         label={`QR for ${tkt.credentialCode}`}
                       />
@@ -237,12 +238,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </thead>
                 <tbody className="divide-y divide-[#E6E2DC]">
                   {myOrders.map((ord) => {
-                    const ev = state.events.find((e) => e.id === ord.eventId);
-                    const canClaimReschedule =
-                      ord.status === 'confirmed' &&
-                      ord.refundStatus === 'none' &&
-                      ev?.rescheduleRefundDeadline &&
-                      Date.parse(ev.rescheduleRefundDeadline) > Date.now();
+                    // The server decides eligibility (reschedule window) and explains a refusal.
+                    const canClaimReschedule = ord.status === 'confirmed' && ord.refundStatus === 'none';
                     return (
                       <tr key={ord.id} className="hover:bg-[#FAFAFA]">
                         <td className="py-3 px-4 font-mono text-xs text-[#161513]">
@@ -274,7 +271,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                           {canClaimReschedule ? (
                             <button
                               type="button"
-                              onClick={() => handleClaimReschedule(ord.id)}
+                              onClick={() => void handleClaimReschedule(ord.id)}
                               className="px-2.5 py-1 text-xs font-semibold text-[#B45309] border border-[#B45309] rounded hover:bg-[#FFFBEB] cursor-pointer whitespace-nowrap"
                             >
                               Claim Reschedule Refund
@@ -296,7 +293,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       {tab === 'support' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <form
-            onSubmit={handleSupportSubmit}
+            onSubmit={(e) => void handleSupportSubmit(e)}
             className="lg:col-span-5 bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-4"
           >
             <h2 className="font-display text-lg font-bold text-[#161513]">Report an Issue or Request Review</h2>
@@ -405,7 +402,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           </div>
 
           <form
-            onSubmit={handleDeleteAccount}
+            onSubmit={(e) => void handleDeleteAccount(e)}
             className="bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-4"
           >
             <div className="flex items-start gap-3">

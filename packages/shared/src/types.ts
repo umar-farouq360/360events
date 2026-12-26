@@ -334,3 +334,10 @@ export type PaymentOutcome =
   | 'amount_mismatch'
   | 'unfulfillable_refunded'
   | 'duplicate_refunded';
+
+/** A ticket plus what the wallet needs to show it. `qrPayload` is signed on the server. */
+export interface TicketView {
+  ticket: Ticket;
+  qrPayload: string;
+  event: { title: string; startAt: string; endAt: string; venue: string; city: string; timezone: string; status: string };
+}
