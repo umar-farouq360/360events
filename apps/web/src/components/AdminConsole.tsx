@@ -12,6 +12,9 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { usePlatform } from '../services/platformStore';
+import { useCurrentUser } from '../api/auth';
+import { errorText } from '../api/client';
+import { useOrganizerApplications, useReviewApplication } from '../api/admin';
 import { formatDateTime, formatNaira } from '../lib/money';
 import { SupportCaseStatus } from '../types/domain';
 
@@ -32,10 +35,8 @@ type AdminTab =
 export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
   const {
     state,
-    currentUser,
     activeFeeConfig,
     activeSettlementConfig,
-    adminReviewOrganizerApp,
     adminReviewEvent,
     adminSuspendEvent,
     adminReinstateEvent,
@@ -50,6 +51,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
     adminUpdateSettlementConfig,
     adminUpdateSupportCase,
   } = usePlatform();
+  // Organizer KYC runs on the real API; the other tabs below still use the old store.
+  const currentUser = useCurrentUser().data ?? null;
+  const isAdmin = currentUser?.roles.includes('admin') === true;
+  const applications = useOrganizerApplications(isAdmin).data ?? [];
+  const reviewApplication = useReviewApplication();
+  const [reviewNote, setReviewNote] = useState('');
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -129,6 +136,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
       </div>
     );
   }
+
+  const decide = async (
+    id: string,
+    decision: 'approved' | 'rejected' | 'additional_information_required',
+    fallbackNote: string,
+    label: string,
+  ): Promise<void> => {
+    try {
+      await reviewApplication.mutateAsync({ id, decision, note: reviewNote.trim() || fallbackNote });
+      setReviewNote('');
+      setFeedback({ ok: true, text: `${label} recorded. The applicant is notified by email.` });
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+    }
+  };
 
   const openStepUp = (
     title: string,
@@ -274,6 +296,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
 
         {tab === 'organizers' && (
           <div className="bg-white border border-[#E6E2DC] rounded-lg overflow-hidden">
+            <div className="p-4 border-b border-[#E6E2DC]">
+              <label htmlFor="review-note" className="block text-xs font-semibold text-[#5C5852] mb-1">
+                Note to the applicant (required to reject or request info; approvals use a default)
+              </label>
+              <input
+                id="review-note"
+                value={reviewNote}
+                onChange={(e) => setReviewNote(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-[#E6E2DC] rounded"
+              />
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
@@ -286,7 +319,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6E2DC]">
-                  {state.organizerApplications.map((app) => (
+                  {applications.map((app) => (
                     <tr key={app.id}>
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-[#161513]">
@@ -313,42 +346,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                           <>
                             <button
                               type="button"
-                              onClick={() => {
-                                const r = adminReviewOrganizerApp(
-                                  app.id,
-                                  'approved',
-                                  'KYC and NUBAN verified by administrator.'
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                              }}
+                              onClick={() => void decide(app.id, 'approved', 'KYC and bank account verified by an administrator.', 'Approve')}
                               className="px-2.5 py-1 text-xs font-semibold bg-[#15803D] text-white rounded cursor-pointer"
                             >
                               Approve
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                const r = adminReviewOrganizerApp(
-                                  app.id,
-                                  'additional_information_required',
-                                  'Provide updated proof of address.'
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                              }}
+                              onClick={() => void decide(app.id, 'additional_information_required', 'Please send updated documents.', 'Request Info')}
                               className="px-2.5 py-1 text-xs font-semibold border border-[#E6E2DC] rounded cursor-pointer"
                             >
                               Request Info
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                const r = adminReviewOrganizerApp(
-                                  app.id,
-                                  'rejected',
-                                  'Identity verification failed.'
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                              }}
+                              onClick={() => void decide(app.id, 'rejected', 'Identity verification failed.', 'Reject')}
                               className="px-2.5 py-1 text-xs font-semibold text-[#B91C1C] border border-[#FECACA] rounded cursor-pointer"
                             >
                               Reject
