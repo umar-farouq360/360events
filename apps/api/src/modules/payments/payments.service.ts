@@ -13,14 +13,8 @@ import { fulfilOrder, type OrderRow } from '../orders/fulfillment';
 import { orderToDto } from '../orders/order.mapper';
 import { PaystackError } from '../../providers/paystack';
 
-export type PaymentOutcome =
-  | 'confirmed'
-  | 'already_processed'
-  | 'not_successful'
-  | 'unknown_reference'
-  | 'amount_mismatch'
-  | 'unfulfillable_refunded'
-  | 'duplicate_refunded';
+import type { PaymentOutcome } from '@360events/shared';
+export type { PaymentOutcome };
 
 const SYSTEM = { actorId: null, actorLabel: 'system:payments' } as const;
 const SYSTEM_CTX = { ip: 'system', userAgent: null } as const;
