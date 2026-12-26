@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
   adminEventActionSchema,
+  payoutHoldSchema,
   placeBalanceHoldSchema,
   releaseBalanceHoldSchema,
   createSupportCaseSchema,
@@ -53,6 +54,7 @@ export function financeRoutes(s: FinanceServices) {
     const verified = [instance.requireVerifiedEmail];
     const refundAdmin = [instance.requirePermission('finance:refund:process')];
     const payoutAdmin = [instance.requirePermission('finance:payout:approve')];
+    const payoutStepUp = [...payoutAdmin, instance.requireStepUp];
     const anyAdmin = [instance.requirePermission()];
 
     app.addHook('onSend', async (_request, reply) => {
@@ -100,11 +102,11 @@ export function financeRoutes(s: FinanceServices) {
       { preHandler: [instance.requirePermission('finance:payout:approve'), instance.requireStepUp], schema: { tags: ['admin'], params: idParamSchema, body: stepUpSchema, response: { 200: z.object({ payout: payoutDto }) } } },
       async (request) => ({ payout: await s.payouts.approve(currentUser(request), request.params.id, ctxOf(request)) }),
     );
-    app.post('/admin/payouts/:id/hold', { preHandler: payoutAdmin, schema: { tags: ['admin'], params: idParamSchema, body: reasonSchema, response: { 200: okSchema } } }, async (request) => {
+    app.post('/admin/payouts/:id/hold', { preHandler: payoutStepUp, schema: { tags: ['admin'], params: idParamSchema, body: payoutHoldSchema, response: { 200: okSchema } } }, async (request) => {
       await s.payouts.hold(currentUser(request), request.params.id, request.body.reason, ctxOf(request));
       return { ok: true } as const;
     });
-    app.post('/admin/payouts/:id/release', { preHandler: payoutAdmin, schema: { tags: ['admin'], params: idParamSchema, body: reasonSchema, response: { 200: okSchema } } }, async (request) => {
+    app.post('/admin/payouts/:id/release', { preHandler: payoutStepUp, schema: { tags: ['admin'], params: idParamSchema, body: payoutHoldSchema, response: { 200: okSchema } } }, async (request) => {
       await s.payouts.release(currentUser(request), request.params.id, request.body.reason, ctxOf(request));
       return { ok: true } as const;
     });

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { EventChangeRequest, EventItem, PayoutRecord, RefundRecord, OrganizerApplication, OrganizerApplicationStatus } from '@360events/shared';
+import type { BalanceHold, EventChangeRequest, SupportCase, SupportCaseStatus, EventItem, PayoutRecord, RefundRecord, OrganizerApplication, OrganizerApplicationStatus } from '@360events/shared';
 import { api } from './client';
 import type { Page } from './events';
 
@@ -128,9 +128,53 @@ export const useApprovePayout = () =>
   );
 
 export const useHoldPayout = () =>
-  useMoneyAction((i: { id: string; hold: boolean; reason: string }) =>
+  useMoneyAction((i: { id: string; hold: boolean; reason: string; password: string; totpCode: string }) =>
     api<unknown>(`/admin/payouts/${encodeURIComponent(i.id)}/${i.hold ? 'hold' : 'release'}`, {
       method: 'POST',
-      body: { reason: i.reason },
+      body: { reason: i.reason, password: i.password, totpCode: i.totpCode },
     }),
+  );
+
+export function useAdminHolds(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'holds'],
+    queryFn: ({ signal }) => api<{ holds: BalanceHold[] }>('/admin/holds', { signal }),
+    select: (data) => data.holds,
+    enabled,
+  });
+}
+
+export const usePlaceHold = () =>
+  useMoneyAction((i: { scope: 'organizer' | 'event'; targetId: string; reason: string; password: string; totpCode: string }) =>
+    api<unknown>('/admin/holds', {
+      method: 'POST',
+      body: {
+        ...(i.scope === 'event' ? { eventId: i.targetId } : { organizerId: i.targetId }),
+        reason: i.reason,
+        password: i.password,
+        totpCode: i.totpCode,
+      },
+    }),
+  );
+
+export const useReleaseHold = () =>
+  useMoneyAction((i: { id: string; reason: string; password: string; totpCode: string }) =>
+    api<unknown>(`/admin/holds/${encodeURIComponent(i.id)}/release`, {
+      method: 'POST',
+      body: { reason: i.reason, password: i.password, totpCode: i.totpCode },
+    }),
+  );
+
+export function useAdminSupportCases(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'support'],
+    queryFn: ({ signal }) => api<Page<SupportCase>>('/admin/support-cases?pageSize=100', { signal }),
+    select: (data) => data.items,
+    enabled,
+  });
+}
+
+export const useUpdateSupportCase = () =>
+  useMoneyAction((i: { id: string; status: SupportCaseStatus; adminNote: string }) =>
+    api<unknown>(`/admin/support-cases/${encodeURIComponent(i.id)}`, { method: 'PATCH', body: { status: i.status, adminNote: i.adminNote } }),
   );

@@ -353,3 +353,16 @@ export interface EventFinancials {
   paidOutKobo: number;
   inFlightKobo: number;
 }
+
+/** DEC-009: one freeze on an organizer's or an event's payouts. */
+export interface BalanceHold {
+  id: string;
+  organizerId: string | null;
+  eventId: string | null;
+  reason: string;
+  placedBy: string;
+  placedAt: string;
+  releasedBy: string | null;
+  releasedAt: string | null;
+  releaseReason: string | null;
+}

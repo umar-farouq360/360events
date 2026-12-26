@@ -13,10 +13,13 @@ import {
 } from 'lucide-react';
 import { usePlatform } from '../services/platformStore';
 import { useCurrentUser } from '../api/auth';
+import { BalanceHoldsPanel } from './BalanceHoldsPanel';
 import { errorText } from '../api/client';
 import {
   useAdminEvents,
   useAdminPayouts,
+  useAdminSupportCases,
+  useUpdateSupportCase,
   useAdminRefunds,
   useApprovePayout,
   useDiscretionaryRefund,
@@ -53,7 +56,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
     activeSettlementConfig,
     adminUpdateFeeConfig,
     adminUpdateSettlementConfig,
-    adminUpdateSupportCase,
   } = usePlatform();
   // Organizer KYC runs on the real API; the other tabs below still use the old store.
   const currentUser = useCurrentUser().data ?? null;
@@ -64,6 +66,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
   const pendingRequests = usePendingChangeRequests(isAdmin).data ?? [];
   const adminRefunds = useAdminRefunds(isAdmin).data ?? [];
   const adminPayouts = useAdminPayouts(isAdmin).data ?? [];
+  const supportCases = useAdminSupportCases(isAdmin).data ?? [];
+  const updateSupportCase = useUpdateSupportCase();
   const discretionaryRefund = useDiscretionaryRefund();
   const approvePayout = useApprovePayout();
   const holdPayout = useHoldPayout();
@@ -651,7 +655,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                 Customer Support Cases &amp; Discretionary Refunds
               </div>
               <div className="divide-y divide-[#E6E2DC]">
-                {state.supportCases.map((c) => (
+                {supportCases.map((c) => (
                   <div key={c.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1 text-xs">
                       <p className="text-sm font-semibold text-[#161513]">
@@ -666,12 +670,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                       <select
                         value={c.status}
                         onChange={(e) => {
-                          const r = adminUpdateSupportCase(
-                            c.id,
-                            e.target.value as SupportCaseStatus,
-                            'Reviewed by support operator.'
-                          );
-                          setFeedback({ ok: r.ok, text: r.message });
+                          void report(() => updateSupportCase.mutateAsync({ id: c.id, status: e.target.value as SupportCaseStatus, adminNote: 'Reviewed by support operator.' }), 'Case updated.');
                         }}
                         className="px-2.5 py-1 text-xs border border-[#E6E2DC] rounded bg-white"
                       >
@@ -707,6 +706,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
         )}
 
         {tab === 'payouts' && (
+          <div className="space-y-6">
+            <BalanceHoldsPanel />
           <div className="bg-white border border-[#E6E2DC] rounded-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-[#E6E2DC] font-display font-bold text-[#161513]">
               Organizer Settlement &amp; Payout Approval Queue
@@ -768,7 +769,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                   'Freezes payout execution pending investigation.',
                                   true,
                                   (pw, totp, reason) => {
-                                    void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: true, reason }), 'Payout held.');
+                                    void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: true, reason, password: pw, totpCode: totp }), 'Payout held.');
                                   }
                                 )
                               }
@@ -787,7 +788,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                 'Returns payout to eligible status.',
                                 true,
                                 (pw, totp, reason) => {
-                                  void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: false, reason }), 'Hold released.');
+                                  void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: false, reason, password: pw, totpCode: totp }), 'Hold released.');
                                 }
                               )
                             }
@@ -802,6 +803,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                 </tbody>
               </table>
             </div>
+          </div>
           </div>
         )}
 

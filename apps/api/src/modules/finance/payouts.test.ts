@@ -139,16 +139,27 @@ describe('approving a payout', () => {
     expect(code(await adminPost(`/api/v1/admin/payouts/${payout.id}/approve`))).toBe('NOTHING_PAYABLE');
   });
 
+  it('refuses approval while the event balance is held, and thaws the payout when the hold is released', async () => {
+    const { payout } = await eligible();
+    const placed = await adminPost('/api/v1/admin/holds', { eventId: payout.eventId, reason: 'Fraud review on this event.' });
+    expect(placed.statusCode).toBe(201);
+    expect((await payoutRows())[0]?.status).toBe('on_hold');
+    const holdId = placed.json<{ hold: { id: string } }>().hold.id;
+    const released = await adminPost(`/api/v1/admin/holds/${holdId}/release`, { reason: 'Review finished, no fraud found.' });
+    expect(released.statusCode).toBe(200);
+    expect((await payoutRows())[0]?.status).toBe('eligible');
+  });
+
   it('can be held with a reason and released again', async () => {
     const { payout } = await eligible();
-    const hold = await post(ctx.app, `/api/v1/admin/payouts/${payout.id}/hold`, { reason: 'Chargeback dispute under investigation.' }, admin.cookie);
+    const hold = await adminPost(`/api/v1/admin/payouts/${payout.id}/hold`, { reason: 'Chargeback dispute under investigation.' });
     expect(hold.statusCode).toBe(200);
     expect((await payoutRows())[0]).toMatchObject({ status: 'on_hold', holdReason: 'Chargeback dispute under investigation.' });
     expect(code(await adminPost(`/api/v1/admin/payouts/${payout.id}/approve`))).toBe('INVALID_STATE');
-    const release = await post(ctx.app, `/api/v1/admin/payouts/${payout.id}/release`, { reason: 'Dispute resolved in our favour.' }, admin.cookie);
+    const release = await adminPost(`/api/v1/admin/payouts/${payout.id}/release`, { reason: 'Dispute resolved in our favour.' });
     expect(release.statusCode).toBe(200);
     expect((await payoutRows())[0]?.status).toBe('eligible');
-    expect(code(await post(ctx.app, `/api/v1/admin/payouts/${payout.id}/release`, { reason: 'Releasing it a second time.' }, admin.cookie))).toBe('INVALID_STATE');
+    expect(code(await adminPost(`/api/v1/admin/payouts/${payout.id}/release`, { reason: 'Releasing it a second time.' }))).toBe('INVALID_STATE');
   });
 });
 

@@ -228,6 +228,9 @@ export class PayoutsService {
       if (hold === undefined) throw notFound('Hold not found.');
       if (hold.releasedAt !== null) throw conflict('INVALID_STATE', 'This hold was already released.');
       await tx.update(balanceHolds).set({ releasedAt: new Date(this.deps.now()), releasedBy: admin.id, releaseReason: reason }).where(eq(balanceHolds.id, holdId));
+      // Payouts frozen by this hold go back to waiting for approval; ones held individually for another reason stay held.
+      const scope = hold.eventId !== null ? eq(payouts.eventId, hold.eventId) : eq(payouts.organizerId, hold.organizerId ?? '');
+      await tx.update(payouts).set({ status: 'eligible', holdReason: null }).where(and(eq(payouts.status, 'on_hold'), eq(payouts.holdReason, hold.reason), scope));
       await recordAudit(tx, { actorId: admin.id, actorLabel: 'admin', permission: 'finance:payout:approve', action: 'balance.released', entityType: 'balance_hold', entityId: holdId, justification: reason }, ctx);
     });
   }

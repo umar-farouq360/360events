@@ -335,6 +335,9 @@ export const placeBalanceHoldSchema = stepUpSchema
 
 export const releaseBalanceHoldSchema = adminEventActionSchema;
 
+/** Holding or releasing a single payout changes who gets paid, so it needs a password and authenticator code. */
+export const payoutHoldSchema = adminEventActionSchema;
+
 export const discretionaryRefundSchema = stepUpSchema.extend({
   orderId: idSchema,
   reason: z.enum(REFUND_REASONS),
