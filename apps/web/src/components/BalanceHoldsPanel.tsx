@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { errorText } from '../api/client';
 import { useAdminHolds, usePlaceHold, useReleaseHold } from '../api/admin';
-import { formatDateTime } from '../lib/money';
+import { formatDateTime } from '@360events/shared';
 
 /** Freezes payouts for an organizer or an event (DEC-009). Placing and releasing both need a password and code. */
 export const BalanceHoldsPanel: React.FC = () => {

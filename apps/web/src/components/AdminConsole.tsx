@@ -39,8 +39,7 @@ import {
   useReviewEvent,
   useReviewReschedule,
 } from '../api/admin';
-import { formatDateTime, formatNaira } from '../lib/money';
-import { SupportCaseStatus } from '../types/domain';
+import { formatDateTime, formatNaira, type SupportCaseStatus } from '@360events/shared';
 
 interface AdminConsoleProps {
   onOpenAuth: () => void;

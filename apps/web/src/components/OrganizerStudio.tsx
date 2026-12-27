@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, CheckCircle2, KeyRound, CalendarClock, XCircle, Building2, UserCheck } from 'lucide-react';
-import { EventItem } from '../types/domain';
-import { formatDateTime, formatNaira } from '../lib/money';
+import { formatDateTime, formatNaira, type EventItem } from '@360events/shared';
 import { useCurrentUser } from '../api/auth';
 import { errorText } from '../api/client';
 import { useCancelEvent, useCreateEvent, useEditEvent, usePublishEvent, useRescheduleEvent, useSubmitEvent, useMyEvents } from '../api/organizerEvents';
