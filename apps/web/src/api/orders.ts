@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreateOrderInput, Order, OrderQuote, OrderQuoteInput, PaymentOutcome } from '@360events/shared';
 import { api, ApiError } from './client';
 import type { Page } from './events';
@@ -8,6 +8,8 @@ export function useOrderQuote(input: OrderQuoteInput | null) {
     queryKey: ['orders', 'quote', input],
     queryFn: ({ signal }) => api<OrderQuote>('/orders/quote', { method: 'POST', body: input, signal }),
     enabled: input !== null && input.items.length > 0,
+    // Keep the last total on screen while the next one loads; the pay button waits for the fresh one.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -28,19 +30,44 @@ export const isPriceChanged = (error: unknown): boolean => error instanceof ApiE
 
 export type CheckoutInput = Omit<CreateOrderInput, 'idempotencyKey'> & { idempotencyKey: string };
 
-/** Creates the order, asks for a Paystack link, then sends the browser to Paystack's hosted page. */
-export function useStartCheckout() {
+export function useCreateOrder() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (input: CheckoutInput): Promise<void> => {
-      const { order } = await api<{ order: Order }>('/orders', { method: 'POST', body: input });
-      // A free order is fulfilled on creation, so there is nothing to pay.
-      if (order.status === 'pending') {
-        const { authorizationUrl } = await api<{ authorizationUrl: string }>(`/orders/${order.id}/pay`, { method: 'POST' });
-        window.location.assign(authorizationUrl);
-      }
+    mutationFn: async (input: CheckoutInput): Promise<Order> =>
+      (await api<{ order: Order }>('/orders', { method: 'POST', body: input })).order,
+    // Creating an order reserves seats, so availability is stale too.
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['orders'] }),
+        client.invalidateQueries({ queryKey: ['events'] }),
+        client.invalidateQueries({ queryKey: ['tickets'] }),
+      ]),
+  });
+}
+
+/** Asks for a Paystack link, then sends the browser to Paystack's hosted page. */
+export function usePayOrder() {
+  return useMutation({
+    mutationFn: async (orderId: string): Promise<void> => {
+      const { authorizationUrl } = await api<{ authorizationUrl: string }>(
+        `/orders/${encodeURIComponent(orderId)}/pay`,
+        { method: 'POST' },
+      );
+      window.location.assign(authorizationUrl);
     },
-    onSettled: () => client.invalidateQueries({ queryKey: ['orders'] }),
+  });
+}
+
+export function useCancelOrder() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (orderId: string) =>
+      api<{ order: Order }>(`/orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST' }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['orders'] }),
+        client.invalidateQueries({ queryKey: ['events'] }),
+      ]),
   });
 }
 
