@@ -12,6 +12,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useCurrentUser } from '../api/auth';
+import { AdminTotpSetup } from './AdminTotpSetup';
 import { BalanceHoldsPanel } from './BalanceHoldsPanel';
 import { errorText } from '../api/client';
 import {
@@ -201,7 +202,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
           <p className="text-xs font-mono text-[#5C5852]">Admin Operations</p>
           <p className="text-sm font-bold text-[#161513] mt-0.5">{currentUser.name}</p>
           <p className="text-[11px] text-[#5C5852] mt-1">
-            Permissions: {currentUser.adminPermissions.length} scoped · TOTP MFA Active
+            Permissions: {currentUser.adminPermissions.length} scoped · {currentUser.totpEnabled ? 'Authenticator on' : 'Authenticator not set up'}
           </p>
         </div>
 
@@ -244,6 +245,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
             Ledger: the database rejects any entry set where debits differ from credits
           </span>
         </div>
+
+        {!currentUser.totpEnabled && <AdminTotpSetup />}
 
         {feedback && (
           <div

@@ -64,3 +64,18 @@ export function useVerifyOtp() {
 export function useResetPassword() {
   return useMutation({ mutationFn: (body: PasswordResetInput) => api<{ ok: true }>('/auth/password/reset', { method: 'POST', body }) });
 }
+
+export function useSetupTotp() {
+  return useMutation({
+    mutationFn: (body: { password: string }) =>
+      api<{ secret: string; otpauthUrl: string }>('/auth/totp/setup', { method: 'POST', body }),
+  });
+}
+
+export function useEnableTotp() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { code: string }) => api<{ user: PublicUser }>('/auth/totp/enable', { method: 'POST', body }),
+    onSuccess: ({ user }) => client.setQueryData(ME, user),
+  });
+}
