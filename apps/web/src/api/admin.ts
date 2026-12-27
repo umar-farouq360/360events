@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AuditLogEntry, BalanceHold, FeeConfig, LedgerEntry, SettlementConfig, EventChangeRequest, SupportCase, SupportCaseStatus, EventItem, PayoutRecord, RefundRecord, OrganizerApplication, OrganizerApplicationStatus } from '@360events/shared';
-import { api } from './client';
+import { api, ApiError } from './client';
 import type { Page } from './events';
 
 export function useOrganizerApplications(enabled: boolean) {
@@ -244,3 +244,13 @@ export const useSaveSettlementConfig = () =>
     (i: { daysBeforeEvent: number; preEventCapPercent: number; postEventReserveHours: number; minimumPayoutKobo: number; password: string; totpCode: string }) =>
       api<unknown>('/admin/config/settlement', { method: 'POST', body: i }),
   );
+
+export function useApplicationDocument() {
+  return useMutation({
+    mutationFn: async (id: string): Promise<string> => {
+      const { documentUrl } = await api<{ documentUrl?: string }>(`/admin/organizer-applications/${encodeURIComponent(id)}`);
+      if (documentUrl === undefined) throw new ApiError(404, 'NO_DOCUMENT', 'This application has no document.');
+      return documentUrl;
+    },
+  });
+}

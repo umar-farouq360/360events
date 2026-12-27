@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useCurrentUser } from '../api/auth';
 import { AdminTotpSetup } from './AdminTotpSetup';
+import { KycDocumentLink } from './KycDocumentLink';
 import { BalanceHoldsPanel } from './BalanceHoldsPanel';
 import { errorText } from '../api/client';
 import {
@@ -349,6 +350,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                         {app.accountType === 'business'
                           ? `CAC: ${app.cacNumber} · TIN: ${app.tin}`
                           : `NIN: ${app.nin} · DOB: ${app.dob}`}
+                        {app.documentRef && (
+                          <div className="font-sans mt-1">
+                            <KycDocumentLink applicationId={app.id} />
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-xs">
                         <div>{app.bankName}</div>
