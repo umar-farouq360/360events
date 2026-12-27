@@ -31,8 +31,8 @@ export const useCreateEvent = () =>
   useEventAction((body: CreateEventInput) => api<{ event: EventItem }>('/organizer/events', { method: 'POST', body }));
 
 export const useEditEvent = () =>
-  useEventAction((input: { id: string; description: string; faq: string }) =>
-    api<{ event: EventItem }>(idPath(input.id), { method: 'PATCH', body: { description: input.description, faq: input.faq } }),
+  useEventAction(({ id, ...body }: { id: string; description: string; faq: string; coverImage?: string }) =>
+    api<{ event: EventItem }>(idPath(id), { method: 'PATCH', body }),
   );
 
 export const useSubmitEvent = () => useEventAction((id: string) => api<unknown>(`${idPath(id)}/submit`, { method: 'POST' }));

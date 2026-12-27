@@ -6,6 +6,8 @@ import { errorText } from '../api/client';
 import { useCancelEvent, useCreateEvent, useEditEvent, usePublishEvent, useRescheduleEvent, useSubmitEvent, useMyEvents } from '../api/organizerEvents';
 import { useCreatePin, useEventFinancials, useMyPayouts, useRevokePin, useScannerPins } from '../api/organizerMoney';
 import { useBanks, useMyApplication, useResolveNuban, useSubmitApplication } from '../api/organizer';
+import { DOCUMENT_TYPES, IMAGE_TYPES, uploadCoverImage, uploadKycDocument } from '../api/uploads';
+import { FileField } from './FileField';
 
 interface OrganizerStudioProps {
   onOpenAuth: () => void;
@@ -43,6 +45,10 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const [tin, setTin] = useState('');
   const [bankCode, setBankCode] = useState('058');
   const [accountNumber, setAccountNumber] = useState('');
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [sending, setSending] = useState(false);
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [newCoverFile, setNewCoverFile] = useState<File | null>(null);
   const [nubanPreview, setNubanPreview] = useState<{ resolvedName: string } | null>(null);
 
   // Create Draft modal state
@@ -129,15 +135,19 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const handleSubmitApplication = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     const base = { legalName: legalName || currentUser.name, phone, bankCode, accountNumber };
+    setSending(true);
     try {
+      const document = documentFile === null ? {} : { documentKey: await uploadKycDocument(documentFile) };
       await submitMutation.mutateAsync(
         accountType === 'business'
-          ? { ...base, accountType, businessName, cacNumber, tin }
-          : { ...base, accountType, dob, nin },
+          ? { ...base, ...document, accountType, businessName, cacNumber, tin }
+          : { ...base, ...document, accountType, dob, nin },
       );
       setFeedback({ ok: true, text: 'Application sent. An admin will review it and email you.' });
     } catch (error: unknown) {
       setFeedback({ ok: false, text: errorText(error) });
+    } finally {
+      setSending(false);
     }
   };
 
@@ -325,7 +335,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                   maxLength={10}
                   value={accountNumber}
                   onChange={(e) => setAccountNumber(e.target.value)}
-                  placeholder="0123456789 (end 999 to test mismatch)"
+                  placeholder="0123456789"
                   className="w-full px-3 py-2 text-sm font-mono border border-[#E6E2DC] rounded-md"
                 />
               </div>
@@ -344,11 +354,21 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
             )}
           </div>
 
+          <div className="pt-4 border-t border-[#E6E2DC]">
+            <FileField
+              id="kyc-document"
+              label={`${accountType === 'business' ? 'CAC certificate' : 'ID document'} (optional; PDF or image, 5 MB max)`}
+              accept={DOCUMENT_TYPES}
+              onSelect={setDocumentFile}
+            />
+          </div>
+
           <button
             type="submit"
-            className="px-6 py-2.5 text-sm font-semibold text-white bg-[#B45309] hover:bg-[#92400E] rounded-md cursor-pointer"
+            disabled={sending}
+            className="px-6 py-2.5 text-sm font-semibold text-white bg-[#B45309] hover:bg-[#92400E] disabled:opacity-45 rounded-md cursor-pointer"
           >
-            Submit Organizer Application
+            {sending ? 'Sending…' : 'Submit Organizer Application'}
           </button>
         </form>
       </div>
@@ -370,9 +390,11 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
   const handleCreateDraft = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     const startAt = new Date(evStart);
+    setSending(true);
     const created = await act(
-      () =>
+      async () =>
         createEvent.mutateAsync({
+          ...(coverFile === null ? {} : { coverImage: await uploadCoverImage(coverFile) }),
           title: evTitle,
           description: evDesc,
           faq: evFaq,
@@ -396,7 +418,9 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
         }),
       'Draft saved. Submit it for review when it is ready.',
     );
+    setSending(false);
     if (created) {
+      setCoverFile(null);
       setShowCreateModal(false);
       setEvTitle('');
       setEvDesc('');
@@ -530,6 +554,7 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                                 setEditingLowRiskId(ev.id);
                                 setLowRiskDesc(ev.description);
                                 setLowRiskFaq(ev.faq);
+                                setNewCoverFile(null);
                               }}
                               className="px-2.5 py-1 text-xs font-semibold border border-[#E6E2DC] rounded hover:bg-[#F7F5F2] cursor-pointer"
                             >
@@ -802,6 +827,12 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                 className="w-full px-3 py-2 text-sm border border-[#E6E2DC] rounded-md"
               />
             </div>
+            <FileField
+              id="cover-image"
+              label="Cover image (JPG, PNG or WebP, 5 MB max)"
+              accept={IMAGE_TYPES}
+              onSelect={setCoverFile}
+            />
             <div className="pt-2 border-t border-[#E6E2DC] grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">Tier Name *</label>
@@ -836,19 +867,28 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                 />
               </div>
             </div>
+            {feedback && !feedback.ok && (
+              <p role="alert" className="text-xs text-[#B91C1C]">
+                {feedback.text}
+              </p>
+            )}
             <div className="flex justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setShowCreateModal(false)}
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setCoverFile(null);
+                }}
                 className="px-4 py-2 text-xs font-semibold border border-[#E6E2DC] rounded-md cursor-pointer"
               >
                 Close
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 text-xs font-semibold bg-[#B45309] text-white rounded-md cursor-pointer"
+                disabled={sending}
+                className="px-5 py-2 text-xs font-semibold bg-[#B45309] text-white rounded-md disabled:opacity-45 cursor-pointer"
               >
-                Save Draft
+                {sending ? 'Saving…' : 'Save Draft'}
               </button>
             </div>
           </form>
@@ -878,6 +918,12 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                 className="w-full px-3 py-2 text-sm border border-[#E6E2DC] rounded-md"
               />
             </div>
+            <FileField
+              id="replace-cover-image"
+              label="Replace cover image (optional)"
+              accept={IMAGE_TYPES}
+              onSelect={setNewCoverFile}
+            />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -890,8 +936,19 @@ export const OrganizerStudio: React.FC<OrganizerStudioProps> = ({
                 type="button"
                 onClick={() => {
                   const id = editingLowRiskId;
+                  const file = newCoverFile;
                   setEditingLowRiskId(null);
-                  void act(() => editEvent.mutateAsync({ id, description: lowRiskDesc, faq: lowRiskFaq }), 'Event details saved.');
+                  setNewCoverFile(null);
+                  void act(
+                    async () =>
+                      editEvent.mutateAsync({
+                        id,
+                        description: lowRiskDesc,
+                        faq: lowRiskFaq,
+                        ...(file === null ? {} : { coverImage: await uploadCoverImage(file) }),
+                      }),
+                    'Event details saved.',
+                  );
                 }}
                 className="px-4 py-2 text-xs font-semibold bg-[#121210] text-white rounded cursor-pointer"
               >

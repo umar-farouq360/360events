@@ -335,6 +335,19 @@ export type PaymentOutcome =
   | 'unfulfillable_refunded'
   | 'duplicate_refunded';
 
+/** A short-lived URL the browser PUTs one file to, sending exactly these headers. */
+export interface PresignedUpload {
+  key: string;
+  uploadUrl: string;
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+/** Event media is publicly readable once uploaded. */
+export interface MediaUpload extends PresignedUpload {
+  publicUrl: string;
+}
+
 /** A ticket plus what the wallet needs to show it. `qrPayload` is signed on the server. */
 export interface TicketView {
   ticket: Ticket;
