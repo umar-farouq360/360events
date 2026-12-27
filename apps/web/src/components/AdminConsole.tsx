@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,7 +11,33 @@ import {
   Wallet,
   RotateCcw,
 } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
+import { useCurrentUser } from '../api/auth';
+import { BalanceHoldsPanel } from './BalanceHoldsPanel';
+import { errorText } from '../api/client';
+import {
+  useAdminEvents,
+  useAlerts,
+  useAuditLogs,
+  useFeeConfig,
+  useLedger,
+  useSaveFeeConfig,
+  useSaveSettlementConfig,
+  useSettlementConfig,
+  useAdminPayouts,
+  useAdminSupportCases,
+  useUpdateSupportCase,
+  useAdminRefunds,
+  useApprovePayout,
+  useDiscretionaryRefund,
+  useHoldPayout,
+  useApproveCancellation,
+  useEventStepUpAction,
+  useOrganizerApplications,
+  usePendingChangeRequests,
+  useReviewApplication,
+  useReviewEvent,
+  useReviewReschedule,
+} from '../api/admin';
 import { formatDateTime, formatNaira } from '../lib/money';
 import { SupportCaseStatus } from '../types/domain';
 
@@ -30,38 +56,53 @@ type AdminTab =
   | 'audit';
 
 export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
-  const {
-    state,
-    currentUser,
-    activeFeeConfig,
-    activeSettlementConfig,
-    adminReviewOrganizerApp,
-    adminReviewEvent,
-    adminSuspendEvent,
-    adminReinstateEvent,
-    adminCancelEvent,
-    adminApproveReschedule,
-    adminApproveCancellationRequest,
-    adminProcessDiscretionaryRefund,
-    adminConfirmStalledRefund,
-    adminApprovePayout,
-    adminTogglePayoutHold,
-    adminUpdateFeeConfig,
-    adminUpdateSettlementConfig,
-    adminUpdateSupportCase,
-  } = usePlatform();
+  const currentUser = useCurrentUser().data ?? null;
+  const isAdmin = currentUser?.roles.includes('admin') === true;
+  const applications = useOrganizerApplications(isAdmin).data ?? [];
+  const reviewApplication = useReviewApplication();
+  const alerts = useAlerts(isAdmin).data ?? [];
+  const ledger = useLedger(isAdmin).data ?? [];
+  const auditLogs = useAuditLogs(isAdmin).data ?? [];
+  const feeConfig = useFeeConfig(isAdmin).data;
+  const settlementConfig = useSettlementConfig(isAdmin).data;
+  const saveFee = useSaveFeeConfig();
+  const saveSettlement = useSaveSettlementConfig();
+  const adminEvents = useAdminEvents(isAdmin).data ?? [];
+  const pendingRequests = usePendingChangeRequests(isAdmin).data ?? [];
+  const adminRefunds = useAdminRefunds(isAdmin).data ?? [];
+  const adminPayouts = useAdminPayouts(isAdmin).data ?? [];
+  const supportCases = useAdminSupportCases(isAdmin).data ?? [];
+  const updateSupportCase = useUpdateSupportCase();
+  const discretionaryRefund = useDiscretionaryRefund();
+  const approvePayout = useApprovePayout();
+  const holdPayout = useHoldPayout();
+  const reviewEvent = useReviewEvent();
+  const reviewReschedule = useReviewReschedule();
+  const stepUpAction = useEventStepUpAction();
+  const approveCancellation = useApproveCancellation();
+  const [reviewNote, setReviewNote] = useState('');
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Policy inputs
-  const [feeBps, setFeeBps] = useState(String(activeFeeConfig.percentageBasisPoints));
-  const [fixedNaira, setFixedNaira] = useState(String(activeFeeConfig.fixedKobo / 100));
-  const [daysBefore, setDaysBefore] = useState(String(activeSettlementConfig.daysBeforeEvent));
-  const [preCap, setPreCap] = useState(String(activeSettlementConfig.preEventCapPercent));
-  const [minPayoutNaira, setMinPayoutNaira] = useState(
-    String(activeSettlementConfig.minimumPayoutKobo / 100)
-  );
+  const [feeBps, setFeeBps] = useState('');
+  const [fixedNaira, setFixedNaira] = useState('');
+  const [daysBefore, setDaysBefore] = useState('');
+  const [preCap, setPreCap] = useState('');
+  const [minPayoutNaira, setMinPayoutNaira] = useState('');
+  // The form starts from the policy that is live now, once the server has sent it.
+  useEffect(() => {
+    if (feeConfig === undefined) return;
+    setFeeBps(String(feeConfig.percentageBasisPoints));
+    setFixedNaira(String(feeConfig.fixedKobo / 100));
+  }, [feeConfig]);
+  useEffect(() => {
+    if (settlementConfig === undefined) return;
+    setDaysBefore(String(settlementConfig.daysBeforeEvent));
+    setPreCap(String(settlementConfig.preEventCapPercent));
+    setMinPayoutNaira(String(settlementConfig.minimumPayoutKobo / 100));
+  }, [settlementConfig]);
 
   // TOTP MFA + Password Step-Up Modal State
   const [mfaPrompt, setMfaPrompt] = useState<{
@@ -74,43 +115,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
   const [mfaTotp, setMfaTotp] = useState('');
   const [mfaReason, setMfaReason] = useState('');
 
-  const ledgerTotals = useMemo(() => {
-    const debit = state.ledgerEntries.reduce((s, l) => s + l.debitKobo, 0);
-    const credit = state.ledgerEntries.reduce((s, l) => s + l.creditKobo, 0);
-    return { debit, credit, balanced: debit === credit };
-  }, [state.ledgerEntries]);
-
-  const operationalAlerts = useMemo(() => {
-    const alerts: Array<{ level: 'critical' | 'warning'; text: string }> = [];
-    const now = Date.now();
-
-    for (const ev of state.events) {
-      if (ev.status === 'suspended' && ev.suspendedAt) {
-        const suspendedDays = (now - Date.parse(ev.suspendedAt)) / 86400000;
-        const hoursToStart = (Date.parse(ev.startAt) - now) / 3600000;
-        if (suspendedDays > 14 || hoursToStart <= 48) {
-          alerts.push({
-            level: 'critical',
-            text: `Suspended event "${ev.title}" exceeded suspension threshold (>14d or <48h to start, DEC-014). Reinstate or force-cancel.`,
-          });
-        }
-      }
-    }
-
-    for (const r of state.refunds) {
-      if (r.status === 'processing' && r.submittedAt) {
-        const hrs = (now - Date.parse(r.submittedAt)) / 3600000;
-        if (hrs > 72) {
-          alerts.push({
-            level: 'warning',
-            text: `Refund ${r.id} (${formatNaira(r.totalRefundKobo)}) unconfirmed after 72 hours (DEC-006 SLA alert).`,
-          });
-        }
-      }
-    }
-
-    return alerts;
-  }, [state.events, state.refunds]);
+  const ledgerTotals = {
+    debit: ledger.reduce((sum, l) => sum + l.debitKobo, 0),
+    credit: ledger.reduce((sum, l) => sum + l.creditKobo, 0),
+  };
+  const operationalAlerts = alerts.map((a) => ({ level: a.severity, text: a.message }));
 
   if (!currentUser || !currentUser.roles.includes('admin')) {
     return (
@@ -129,6 +138,37 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
       </div>
     );
   }
+
+  const decide = async (
+    id: string,
+    decision: 'approved' | 'rejected' | 'additional_information_required',
+    fallbackNote: string,
+    label: string,
+  ): Promise<void> => {
+    try {
+      await reviewApplication.mutateAsync({ id, decision, note: reviewNote.trim() || fallbackNote });
+      setReviewNote('');
+      setFeedback({ ok: true, text: `${label} recorded. The applicant is notified by email.` });
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+    }
+  };
+
+  const report = async (work: () => Promise<unknown>, success: string): Promise<boolean> => {
+    try {
+      await work();
+      setFeedback({ ok: true, text: success });
+      return true;
+    } catch (error: unknown) {
+      setFeedback({ ok: false, text: errorText(error) });
+      return false;
+    }
+  };
+
+  /** Runs a password + authenticator-code action and closes the prompt only when the server accepts it. */
+  const runStepUp = async (work: () => Promise<unknown>, success: string): Promise<void> => {
+    if (await report(work, success)) setMfaPrompt(null);
+  };
 
   const openStepUp = (
     title: string,
@@ -152,10 +192,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
     { id: 'ledger', label: 'Double-Entry Ledger', icon: BookOpen },
     { id: 'audit', label: 'Audit Logs', icon: FileText },
   ];
-
-  const confirmedOrders = state.orders.filter((o) => o.status === 'confirmed');
-  const gmvKobo = confirmedOrders.reduce((s, o) => s + o.subtotalKobo, 0);
-  const platformFeeKobo = confirmedOrders.reduce((s, o) => s + o.feeKobo, 0);
 
   return (
     <div className="max-w-[1440px] mx-auto flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
@@ -205,7 +241,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
             </span>
           </div>
           <span className="text-xs font-mono text-[#15803D] font-semibold">
-            {ledgerTotals.balanced ? 'Ledger Balanced (Debits = Credits)' : 'Ledger Imbalance Detected'}
+            Ledger: the database rejects any entry set where debits differ from credits
           </span>
         </div>
 
@@ -225,24 +261,26 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
-                <p className="text-xs text-[#5C5852]">Confirmed Ticket GMV</p>
-                <p className="font-mono text-2xl font-bold tabular-nums">{formatNaira(gmvKobo)}</p>
+                <p className="text-xs text-[#5C5852]">Open Support Cases</p>
+                <p className="font-mono text-2xl font-bold tabular-nums">
+                  {supportCases.filter((c) => c.status === 'open' || c.status === 'investigating').length}
+                </p>
               </div>
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
-                <p className="text-xs text-[#5C5852]">Platform Fee Revenue</p>
-                <p className="font-mono text-2xl font-bold tabular-nums">{formatNaira(platformFeeKobo)}</p>
+                <p className="text-xs text-[#5C5852]">Refunds Awaiting Paystack</p>
+                <p className="font-mono text-2xl font-bold tabular-nums">{adminRefunds.filter((r) => r.status === 'processing').length}</p>
               </div>
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
                 <p className="text-xs text-[#5C5852]">Pending Approvals</p>
                 <p className="font-mono text-2xl font-bold tabular-nums">
-                  {state.organizerApplications.filter((a) => a.status === 'submitted' || a.status === 'under_review').length +
-                    state.events.filter((e) => e.status === 'pending_review').length}
+                  {applications.filter((a) => a.status === 'submitted' || a.status === 'under_review').length +
+                    adminEvents.filter((e) => e.status === 'pending_review').length}
                 </p>
               </div>
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-1">
                 <p className="text-xs text-[#5C5852]">Eligible Payouts</p>
                 <p className="font-mono text-2xl font-bold tabular-nums">
-                  {state.payouts.filter((p) => p.status === 'eligible').length}
+                  {adminPayouts.filter((p) => p.status === 'eligible').length}
                 </p>
               </div>
             </div>
@@ -274,6 +312,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
 
         {tab === 'organizers' && (
           <div className="bg-white border border-[#E6E2DC] rounded-lg overflow-hidden">
+            <div className="p-4 border-b border-[#E6E2DC]">
+              <label htmlFor="review-note" className="block text-xs font-semibold text-[#5C5852] mb-1">
+                Note to the applicant (required to reject or request info; approvals use a default)
+              </label>
+              <input
+                id="review-note"
+                value={reviewNote}
+                onChange={(e) => setReviewNote(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-[#E6E2DC] rounded"
+              />
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
@@ -286,7 +335,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6E2DC]">
-                  {state.organizerApplications.map((app) => (
+                  {applications.map((app) => (
                     <tr key={app.id}>
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-[#161513]">
@@ -313,42 +362,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                           <>
                             <button
                               type="button"
-                              onClick={() => {
-                                const r = adminReviewOrganizerApp(
-                                  app.id,
-                                  'approved',
-                                  'KYC and NUBAN verified by administrator.'
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                              }}
+                              onClick={() => void decide(app.id, 'approved', 'KYC and bank account verified by an administrator.', 'Approve')}
                               className="px-2.5 py-1 text-xs font-semibold bg-[#15803D] text-white rounded cursor-pointer"
                             >
                               Approve
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                const r = adminReviewOrganizerApp(
-                                  app.id,
-                                  'additional_information_required',
-                                  'Provide updated proof of address.'
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                              }}
+                              onClick={() => void decide(app.id, 'additional_information_required', 'Please send updated documents.', 'Request Info')}
                               className="px-2.5 py-1 text-xs font-semibold border border-[#E6E2DC] rounded cursor-pointer"
                             >
                               Request Info
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                const r = adminReviewOrganizerApp(
-                                  app.id,
-                                  'rejected',
-                                  'Identity verification failed.'
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                              }}
+                              onClick={() => void decide(app.id, 'rejected', 'Identity verification failed.', 'Reject')}
                               className="px-2.5 py-1 text-xs font-semibold text-[#B91C1C] border border-[#FECACA] rounded cursor-pointer"
                             >
                               Reject
@@ -366,13 +394,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
 
         {tab === 'events' && (
           <div className="space-y-6">
-            {state.changeRequests.filter((r) => r.status === 'pending').length > 0 && (
+            {pendingRequests.length > 0 && (
               <div className="bg-white border border-[#E6E2DC] rounded-lg p-5 space-y-3">
                 <h2 className="font-display font-bold text-[#161513]">Pending Reschedule &amp; Cancellation Requests</h2>
-                {state.changeRequests
-                  .filter((r) => r.status === 'pending')
+                {pendingRequests
                   .map((req) => {
-                    const ev = state.events.find((e) => e.id === req.eventId);
+                    const ev = adminEvents.find((e) => e.id === req.eventId);
                     return (
                       <div
                         key={req.id}
@@ -394,8 +421,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminApproveReschedule(req.id, true, 'Approved reschedule');
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewReschedule.mutateAsync({ eventId: req.eventId, requestId: req.id, approve: true, note: reviewNote.trim() || 'Approved reschedule request.' }), 'Reschedule approved.');
                                 }}
                                 className="px-3 py-1.5 text-xs font-semibold bg-[#15803D] text-white rounded cursor-pointer"
                               >
@@ -404,8 +430,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminApproveReschedule(req.id, false, 'Rejected reschedule');
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewReschedule.mutateAsync({ eventId: req.eventId, requestId: req.id, approve: false, note: reviewNote.trim() || 'Rejected reschedule request.' }), 'Reschedule rejected.');
                                 }}
                                 className="px-3 py-1.5 text-xs font-semibold border border-[#E6E2DC] rounded cursor-pointer"
                               >
@@ -419,11 +444,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                 openStepUp(
                                   'Approve Event Cancellation & Refunds',
                                   'Requires TOTP MFA + password re-entry. All issued tickets will be revoked and customer ticket refunds triggered.',
-                                  false,
-                                  (pw, totp) => {
-                                    const r = adminApproveCancellationRequest(req.id, true, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                  true,
+                                  (pw, totp, reason) => {
+                                    void runStepUp(() => approveCancellation.mutateAsync({ eventId: req.eventId, requestId: req.id, stepUp: { password: pw, totpCode: totp, reason } }), 'Cancellation approved. Refunds are queued.');
                                   }
                                 )
                               }
@@ -451,7 +474,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6E2DC]">
-                    {state.events.map((ev) => (
+                    {adminEvents.map((ev) => (
                       <tr key={ev.id}>
                         <td className="py-3.5 px-4">
                           <div className="font-semibold text-[#161513]">{ev.title}</div>
@@ -469,12 +492,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminReviewEvent(
-                                    ev.id,
-                                    'approved',
-                                    'Approved for organizer publication.'
-                                  );
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewEvent.mutateAsync({ id: ev.id, decision: 'approved', note: reviewNote.trim() || 'Approved for organizer publication.' }), 'Decision recorded.');
                                 }}
                                 className="px-2.5 py-1 text-xs font-semibold bg-[#15803D] text-white rounded cursor-pointer"
                               >
@@ -483,12 +501,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminReviewEvent(
-                                    ev.id,
-                                    'changes_requested',
-                                    'Clarify venue entry gates.'
-                                  );
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewEvent.mutateAsync({ id: ev.id, decision: 'changes_requested', note: reviewNote.trim() || 'Clarify venue entry gates.' }), 'Decision recorded.');
                                 }}
                                 className="px-2.5 py-1 text-xs font-semibold border border-[#E6E2DC] rounded cursor-pointer"
                               >
@@ -497,12 +510,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const r = adminReviewEvent(
-                                    ev.id,
-                                    'rejected',
-                                    'Prohibited listing category.'
-                                  );
-                                  setFeedback({ ok: r.ok, text: r.message });
+                                  void report(() => reviewEvent.mutateAsync({ id: ev.id, decision: 'rejected', note: reviewNote.trim() || 'Prohibited listing category.' }), 'Decision recorded.');
                                 }}
                                 className="px-2.5 py-1 text-xs font-semibold text-[#B91C1C] border border-[#FECACA] rounded cursor-pointer"
                               >
@@ -519,9 +527,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                   'Suspension immediately halts new ticket reservations and requires a mandatory audit reason + TOTP MFA.',
                                   true,
                                   (pw, totp, reason) => {
-                                    const r = adminSuspendEvent(ev.id, reason, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                    void runStepUp(() => stepUpAction.mutateAsync({ id: ev.id, action: 'suspend', stepUp: { password: pw, totpCode: totp, reason } }), 'Event suspended.');
                                   }
                                 )
                               }
@@ -540,9 +546,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                     'Reinstates public ticket sales after compliance review.',
                                     true,
                                     (pw, totp, reason) => {
-                                      const r = adminReinstateEvent(ev.id, reason, pw, totp);
-                                      setFeedback({ ok: r.ok, text: r.message });
-                                      if (r.ok) setMfaPrompt(null);
+                                      void runStepUp(() => stepUpAction.mutateAsync({ id: ev.id, action: 'reinstate', stepUp: { password: pw, totpCode: totp, reason } }), 'Event reinstated.');
                                     }
                                   )
                                 }
@@ -558,9 +562,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                     'Permanently cancels event, revokes tickets, and triggers customer refunds.',
                                     true,
                                     (pw, totp, reason) => {
-                                      const r = adminCancelEvent(ev.id, reason, pw, totp);
-                                      setFeedback({ ok: r.ok, text: r.message });
-                                      if (r.ok) setMfaPrompt(null);
+                                      void runStepUp(() => stepUpAction.mutateAsync({ id: ev.id, action: 'cancel', stepUp: { password: pw, totpCode: totp, reason } }), 'Event cancelled. Refunds are queued.');
                                     }
                                   )
                                 }
@@ -600,7 +602,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6E2DC]">
-                    {state.refunds.map((r) => (
+                    {adminRefunds.map((r) => (
                       <tr key={r.id}>
                         <td className="py-3 px-4 font-mono text-xs">
                           <div>{r.id}</div>
@@ -619,16 +621,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                         </td>
                         <td className="py-3 px-4 text-right">
                           {r.status === 'processing' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const res = adminConfirmStalledRefund(r.id);
-                                setFeedback({ ok: res.ok, text: res.message });
-                              }}
-                              className="px-2.5 py-1 text-xs font-semibold bg-[#121210] text-white rounded cursor-pointer"
-                            >
-                              Reconcile Settled
-                            </button>
+                            <span className="text-xs text-[#5C5852]">Awaiting Paystack</span>
                           )}
                         </td>
                       </tr>
@@ -643,7 +636,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                 Customer Support Cases &amp; Discretionary Refunds
               </div>
               <div className="divide-y divide-[#E6E2DC]">
-                {state.supportCases.map((c) => (
+                {supportCases.map((c) => (
                   <div key={c.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1 text-xs">
                       <p className="text-sm font-semibold text-[#161513]">
@@ -658,12 +651,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                       <select
                         value={c.status}
                         onChange={(e) => {
-                          const r = adminUpdateSupportCase(
-                            c.id,
-                            e.target.value as SupportCaseStatus,
-                            'Reviewed by support operator.'
-                          );
-                          setFeedback({ ok: r.ok, text: r.message });
+                          void report(() => updateSupportCase.mutateAsync({ id: c.id, status: e.target.value as SupportCaseStatus, adminNote: 'Reviewed by support operator.' }), 'Case updated.');
                         }}
                         className="px-2.5 py-1 text-xs border border-[#E6E2DC] rounded bg-white"
                       >
@@ -681,15 +669,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                               'Refunds ticket price (fee retained) and revokes tickets.',
                               true,
                               (pw, totp, reason) => {
-                                const r = adminProcessDiscretionaryRefund(
-                                  c.orderId!,
-                                  'discretionary_support',
-                                  reason,
-                                  pw,
-                                  totp
-                                );
-                                setFeedback({ ok: r.ok, text: r.message });
-                                if (r.ok) setMfaPrompt(null);
+                                void runStepUp(() => discretionaryRefund.mutateAsync({ orderId: c.orderId!, note: reason, password: pw, totpCode: totp }), 'Refund requested. It completes when Paystack confirms it.');
                               }
                             )
                           }
@@ -707,6 +687,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
         )}
 
         {tab === 'payouts' && (
+          <div className="space-y-6">
+            <BalanceHoldsPanel />
           <div className="bg-white border border-[#E6E2DC] rounded-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-[#E6E2DC] font-display font-bold text-[#161513]">
               Organizer Settlement &amp; Payout Approval Queue
@@ -724,7 +706,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6E2DC]">
-                  {state.payouts.map((p) => (
+                  {adminPayouts.map((p) => (
                     <tr key={p.id}>
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-[#161513]">{p.eventTitle}</div>
@@ -751,9 +733,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                   `Executes Paystack NUBAN transfer to ${p.bankSummary}. Requires TOTP MFA + password re-entry.`,
                                   false,
                                   (pw, totp) => {
-                                    const r = adminApprovePayout(p.id, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                    void runStepUp(() => approvePayout.mutateAsync({ id: p.id, password: pw, totpCode: totp }), 'Payout approved. The transfer is queued.');
                                   }
                                 )
                               }
@@ -770,9 +750,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                   'Freezes payout execution pending investigation.',
                                   true,
                                   (pw, totp, reason) => {
-                                    const r = adminTogglePayoutHold(p.id, true, reason, pw, totp);
-                                    setFeedback({ ok: r.ok, text: r.message });
-                                    if (r.ok) setMfaPrompt(null);
+                                    void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: true, reason, password: pw, totpCode: totp }), 'Payout held.');
                                   }
                                 )
                               }
@@ -791,9 +769,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                                 'Returns payout to eligible status.',
                                 true,
                                 (pw, totp, reason) => {
-                                  const r = adminTogglePayoutHold(p.id, false, reason, pw, totp);
-                                  setFeedback({ ok: r.ok, text: r.message });
-                                  if (r.ok) setMfaPrompt(null);
+                                  void runStepUp(() => holdPayout.mutateAsync({ id: p.id, hold: false, reason, password: pw, totpCode: totp }), 'Hold released.');
                                 }
                               )
                             }
@@ -809,13 +785,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
               </table>
             </div>
           </div>
+          </div>
         )}
 
         {tab === 'policies' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             <div className="bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-4">
               <h2 className="font-display text-lg font-bold text-[#161513]">
-                Platform Fee Policy ({activeFeeConfig.id})
+                Platform Fee Policy ({feeConfig?.id ?? '…'})
               </h2>
               <p className="text-xs text-[#5C5852]">
                 Added to ticket subtotal and paid by customer. Free orders (₦0) strictly incur ₦0 fee. Changing this creates a new immutable version without altering historical orders.
@@ -848,14 +825,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     'Requires TOTP MFA + password re-entry. Active checkout sessions with old quotes will receive 409 PRICE_CHANGED.',
                     false,
                     (pw, totp) => {
-                      const r = adminUpdateFeeConfig(
-                        Number(feeBps),
-                        Math.round(Number(fixedNaira) * 100),
-                        pw,
-                        totp
-                      );
-                      setFeedback({ ok: r.ok, text: r.message });
-                      if (r.ok) setMfaPrompt(null);
+                      void runStepUp(() => saveFee.mutateAsync({ percentageBasisPoints: Number(feeBps), fixedKobo: Math.round(Number(fixedNaira) * 100), password: pw, totpCode: totp }), 'New fee version saved. It applies to new quotes.');
                     }
                   )
                 }
@@ -867,7 +837,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
 
             <div className="bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-4">
               <h2 className="font-display text-lg font-bold text-[#161513]">
-                Settlement Milestone Policy ({activeSettlementConfig.id})
+                Settlement Milestone Policy ({settlementConfig?.id ?? '…'})
               </h2>
               <p className="text-xs text-[#5C5852]">
                 Controls pre-event organizer liquidity release and post-event reserve retention.
@@ -909,15 +879,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     'Requires TOTP MFA + password re-entry.',
                     false,
                     (pw, totp) => {
-                      const r = adminUpdateSettlementConfig(
-                        Number(daysBefore),
-                        Number(preCap),
-                        Math.round(Number(minPayoutNaira) * 100),
-                        pw,
-                        totp
-                      );
-                      setFeedback({ ok: r.ok, text: r.message });
-                      if (r.ok) setMfaPrompt(null);
+                      void runStepUp(() => saveSettlement.mutateAsync({ daysBeforeEvent: Number(daysBefore), preEventCapPercent: Number(preCap), postEventReserveHours: settlementConfig?.postEventReserveHours ?? 0, minimumPayoutKobo: Math.round(Number(minPayoutNaira) * 100), password: pw, totpCode: totp }), 'New settlement version saved.');
                     }
                   )
                 }
@@ -947,8 +909,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   <span className="text-[#5C5852]">Total Credits: </span>
                   <span className="font-bold">{formatNaira(ledgerTotals.credit)}</span>
                 </div>
-                <span className={ledgerTotals.balanced ? 'text-[#15803D] font-bold' : 'text-[#B91C1C] font-bold'}>
-                  {ledgerTotals.balanced ? 'BALANCED' : 'UNBALANCED'}
+                <span className="text-[#5C5852] font-bold">
+                  LATEST {ledger.length} ENTRIES
                 </span>
               </div>
             </div>
@@ -966,7 +928,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6E2DC]">
-                    {state.ledgerEntries.map((entry) => (
+                    {ledger.map((entry) => (
                       <tr key={entry.id}>
                         <td className="py-2.5 px-4 font-mono text-[#5C5852]">{entry.journalGroupId}</td>
                         <td className="py-2.5 px-4 font-mono">{entry.account}</td>
@@ -1000,7 +962,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6E2DC]">
-                  {state.auditLogs.map((log) => (
+                  {auditLogs.map((log) => (
                     <tr key={log.id}>
                       <td className="py-3 px-4 font-mono tabular-nums text-[#5C5852]">
                         {formatDateTime(log.createdAt)}

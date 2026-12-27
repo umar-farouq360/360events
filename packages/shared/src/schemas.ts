@@ -321,6 +321,23 @@ export const adminEventActionSchema = stepUpSchema.extend({
   reason: z.string().trim().min(10).max(1000),
 });
 
+/** DEC-009: freezes payouts for one organizer or one event. Exactly one target is required. */
+export const placeBalanceHoldSchema = stepUpSchema
+  .extend({
+    organizerId: idSchema.optional(),
+    eventId: idSchema.optional(),
+    reason: z.string().trim().min(10).max(1000),
+  })
+  .refine((v) => (v.organizerId === undefined) !== (v.eventId === undefined), {
+    message: 'Choose either an organizer or an event to hold, not both.',
+    path: ['organizerId'],
+  });
+
+export const releaseBalanceHoldSchema = adminEventActionSchema;
+
+/** Holding or releasing a single payout changes who gets paid, so it needs a password and authenticator code. */
+export const payoutHoldSchema = adminEventActionSchema;
+
 export const discretionaryRefundSchema = stepUpSchema.extend({
   orderId: idSchema,
   reason: z.enum(REFUND_REASONS),
@@ -366,3 +383,5 @@ export type ScannerCheckInInput = z.infer<typeof scannerCheckInSchema>;
 export type CreateSupportCaseInput = z.infer<typeof createSupportCaseSchema>;
 export type FeeConfigInput = z.infer<typeof feeConfigSchema>;
 export type SettlementConfigInput = z.infer<typeof settlementConfigSchema>;
+
+export type PlaceBalanceHoldInput = z.infer<typeof placeBalanceHoldSchema>;
