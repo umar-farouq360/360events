@@ -887,7 +887,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     'Requires TOTP MFA + password re-entry.',
                     false,
                     (pw, totp) => {
-                      void runStepUp(() => saveSettlement.mutateAsync({ daysBeforeEvent: Number(daysBefore), preEventCapPercent: Number(preCap), postEventReserveHours: settlementConfig?.postEventReserveHours ?? 0, minimumPayoutKobo: Math.round(Number(minPayoutNaira) * 100), password: pw, totpCode: totp }), 'New settlement version saved.');
+                      void runStepUp(() => saveSettlement.mutateAsync({ daysBeforeEvent: Number(daysBefore), preEventCapPercent: Number(preCap), postEventReserveHours: settlementConfig?.postEventReserveHours ?? 48, minimumPayoutKobo: Math.round(Number(minPayoutNaira) * 100), password: pw, totpCode: totp }), 'New settlement version saved.');
                     }
                   )
                 }
