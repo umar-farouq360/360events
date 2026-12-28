@@ -12,6 +12,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useCurrentUser } from '../api/auth';
+import { AdminTotpSetup } from './AdminTotpSetup';
+import { KycDocumentLink } from './KycDocumentLink';
 import { BalanceHoldsPanel } from './BalanceHoldsPanel';
 import { errorText } from '../api/client';
 import {
@@ -38,8 +40,7 @@ import {
   useReviewEvent,
   useReviewReschedule,
 } from '../api/admin';
-import { formatDateTime, formatNaira } from '../lib/money';
-import { SupportCaseStatus } from '../types/domain';
+import { formatDateTime, formatNaira, type SupportCaseStatus } from '@360events/shared';
 
 interface AdminConsoleProps {
   onOpenAuth: () => void;
@@ -201,7 +202,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
           <p className="text-xs font-mono text-[#5C5852]">Admin Operations</p>
           <p className="text-sm font-bold text-[#161513] mt-0.5">{currentUser.name}</p>
           <p className="text-[11px] text-[#5C5852] mt-1">
-            Permissions: {currentUser.adminPermissions.length} scoped · TOTP MFA Active
+            Permissions: {currentUser.adminPermissions.length} scoped · {currentUser.totpEnabled ? 'Authenticator on' : 'Authenticator not set up'}
           </p>
         </div>
 
@@ -244,6 +245,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
             Ledger: the database rejects any entry set where debits differ from credits
           </span>
         </div>
+
+        {!currentUser.totpEnabled && <AdminTotpSetup />}
 
         {feedback && (
           <div
@@ -347,6 +350,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                         {app.accountType === 'business'
                           ? `CAC: ${app.cacNumber} · TIN: ${app.tin}`
                           : `NIN: ${app.nin} · DOB: ${app.dob}`}
+                        {app.documentRef && (
+                          <div className="font-sans mt-1">
+                            <KycDocumentLink applicationId={app.id} />
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-xs">
                         <div>{app.bankName}</div>
@@ -879,7 +887,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onOpenAuth }) => {
                     'Requires TOTP MFA + password re-entry.',
                     false,
                     (pw, totp) => {
-                      void runStepUp(() => saveSettlement.mutateAsync({ daysBeforeEvent: Number(daysBefore), preEventCapPercent: Number(preCap), postEventReserveHours: settlementConfig?.postEventReserveHours ?? 0, minimumPayoutKobo: Math.round(Number(minPayoutNaira) * 100), password: pw, totpCode: totp }), 'New settlement version saved.');
+                      void runStepUp(() => saveSettlement.mutateAsync({ daysBeforeEvent: Number(daysBefore), preEventCapPercent: Number(preCap), postEventReserveHours: settlementConfig?.postEventReserveHours ?? 48, minimumPayoutKobo: Math.round(Number(minPayoutNaira) * 100), password: pw, totpCode: totp }), 'New settlement version saved.');
                     }
                   )
                 }

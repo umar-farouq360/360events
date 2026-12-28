@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Search, X } from 'lucide-react';
 import { usePublicEvents } from '../api/events';
-import { EventItem } from '../types/domain';
-import { formatNaira, formatShortDate } from '../lib/money';
+import { formatNaira, formatShortDate, type EventItem } from '@360events/shared';
+import heroImage from '../assets/images/hero_lagos_concert_1796754484862.jpg';
 
 interface MarketplaceViewProps {
   onSelectEvent: (eventId: string) => void;
@@ -101,7 +101,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
           <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-[460px]">
             <img
-              src="/src/assets/images/hero_lagos_concert_1796754484862.jpg"
+              src={heroImage}
               alt="Live music and cultural showcase in Lagos"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover lg:absolute lg:inset-0"

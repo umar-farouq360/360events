@@ -1,3 +1,7 @@
+import type { MediaUpload, PresignedUpload } from '@360events/shared';
+
+export type { MediaUpload, PresignedUpload };
+
 /** Provider contracts. Modules depend on these interfaces; tests inject fakes. */
 
 export interface EmailMessage {
@@ -102,18 +106,6 @@ export interface PaymentProvider {
   createTransferRecipient(input: TransferRecipientInput): Promise<{ recipientCode: string }>;
   initiateTransfer(input: TransferInput): Promise<TransferResult>;
   verifyTransfer(reference: string): Promise<TransferResult>;
-}
-
-export interface PresignedUpload {
-  key: string;
-  uploadUrl: string;
-  /** The browser must send exactly these headers with the PUT, or the signature is rejected. */
-  headers: Record<string, string>;
-  expiresAt: string;
-}
-
-export interface MediaUpload extends PresignedUpload {
-  publicUrl: string;
 }
 
 export interface StorageProvider {

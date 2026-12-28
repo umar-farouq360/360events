@@ -1,13 +1,25 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft, AlertTriangle, Clock, CheckCircle2, Lock, Minus, Plus } from 'lucide-react';
-import { usePlatform } from '../services/platformStore';
-import { Order, PaymentAttempt } from '../types/domain';
 import {
+  DEFAULT_PER_CUSTOMER_EVENT_LIMIT,
   DEFAULT_PER_ORDER_LIMIT,
   formatDateTime,
   formatNaira,
   formatShortDate,
-} from '../lib/money';
+  type Order,
+  type OrderQuoteInput,
+} from '@360events/shared';
+import { useCurrentUser } from '../api/auth';
+import { errorText } from '../api/client';
+import { usePublicEvent } from '../api/events';
+import {
+  isPriceChanged,
+  newIdempotencyKey,
+  useCancelOrder,
+  useCreateOrder,
+  useOrderQuote,
+  usePayOrder,
+} from '../api/orders';
 
 interface EventDetailCheckoutProps {
   eventId: string;
@@ -16,70 +28,59 @@ interface EventDetailCheckoutProps {
   onGoTickets: () => void;
 }
 
+interface Feedback {
+  type: 'error' | 'warning';
+  text: string;
+}
+
 export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
   eventId,
   onBack,
   onOpenAuth,
   onGoTickets,
 }) => {
-  const {
-    state,
-    currentUser,
-    activeFeeConfig,
-    getQuote,
-    createOrder,
-    initiatePayment,
-    processPaystackWebhook,
-    cancelPendingOrder,
-  } = usePlatform();
+  const currentUser = useCurrentUser().data ?? null;
+  const eventQuery = usePublicEvent(eventId);
+  const ev = eventQuery.data;
 
-  const ev = state.events.find((e) => e.id === eventId);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => `idem-${Date.now()}`);
-  const [lockedQuoteTotal, setLockedQuoteTotal] = useState<number | null>(null);
-  const [activeOrder, setActiveOrder] = useState<Order | null>(null);
-  const [activeAttempt, setActiveAttempt] = useState<PaymentAttempt | null>(null);
-  const [paystackModalOpen, setPaystackModalOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'error' | 'warning' | 'success'; text: string } | null>(null);
-  const [countdownSec, setCountdownSec] = useState<number>(600);
+  // One key per cart: a double-click or retry returns the same order instead of reserving twice.
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(newIdempotencyKey);
+  const [order, setOrder] = useState<Order | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
 
-  const liveQuote = useMemo(() => {
-    const res = getQuote(eventId, quantities);
-    return res.data ?? null;
-  }, [eventId, quantities, activeFeeConfig, getQuote]);
+  const items = Object.entries(quantities)
+    .filter(([, quantity]) => quantity > 0)
+    .map(([tierId, quantity]) => ({ tierId, quantity }));
+  const quoteInput: OrderQuoteInput | null = ev !== undefined && items.length > 0 ? { eventId: ev.id, items } : null;
+  const quoteQuery = useOrderQuote(quoteInput);
+  const quote = quoteInput === null ? undefined : quoteQuery.data;
+  const quoteReady = quote !== undefined && !quoteQuery.isPlaceholderData && !quoteQuery.isError;
 
-  useEffect(() => {
-    if (liveQuote && lockedQuoteTotal === null && liveQuote.items.length > 0) {
-      setLockedQuoteTotal(liveQuote.totalKobo);
-    }
-    if (liveQuote && liveQuote.items.length === 0) {
-      setLockedQuoteTotal(null);
-    }
-  }, [liveQuote, lockedQuoteTotal]);
-
-  const syncedOrder = useMemo(() => {
-    if (!activeOrder) return null;
-    return state.orders.find((o) => o.id === activeOrder.id) ?? activeOrder;
-  }, [activeOrder, state.orders]);
+  const createOrder = useCreateOrder();
+  const payOrder = usePayOrder();
+  const cancelOrder = useCancelOrder();
+  const busy = createOrder.isPending || payOrder.isPending || cancelOrder.isPending;
 
   useEffect(() => {
-    if (!syncedOrder || syncedOrder.status !== 'pending') return;
-    const tick = () => {
-      const target = syncedOrder.paymentGraceUntil
-        ? Math.max(Date.parse(syncedOrder.reservationExpiresAt), Date.parse(syncedOrder.paymentGraceUntil))
-        : Date.parse(syncedOrder.reservationExpiresAt);
-      const rem = Math.max(0, Math.floor((target - Date.now()) / 1000));
-      setCountdownSec(rem);
-    };
+    if (order === null || order.status !== 'pending') return;
+    const deadline = Math.max(
+      Date.parse(order.reservationExpiresAt),
+      Date.parse(order.paymentGraceUntil ?? order.reservationExpiresAt),
+    );
+    const tick = () => setSecondsLeft(Math.max(0, Math.floor((deadline - Date.now()) / 1000)));
     tick();
-    const t = window.setInterval(tick, 1000);
-    return () => window.clearInterval(t);
-  }, [syncedOrder]);
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [order]);
 
-  if (!ev) {
+  if (ev === undefined) {
     return (
       <div className="max-w-5xl mx-auto px-4 py-16 text-center space-y-4">
-        <p className="font-display text-xl font-bold">Event not found</p>
+        <p className="font-display text-xl font-bold" role="status">
+          {eventQuery.isPending ? 'Loading event…' : errorText(eventQuery.error)}
+        </p>
         <button
           type="button"
           onClick={onBack}
@@ -91,20 +92,22 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
     );
   }
 
+  const startOver = () => {
+    setOrder(null);
+    setFeedback(null);
+    setIdempotencyKey(newIdempotencyKey());
+  };
+
+  const pay = (orderId: string) => {
+    payOrder.mutate(orderId, { onError: (error) => setFeedback({ type: 'error', text: errorText(error) }) });
+  };
+
   const totalSelectedQty = Object.values(quantities).reduce((s, q) => s + q, 0);
 
   const adjustQty = (tierId: string, delta: number, maxAllowed: number) => {
     setFeedback(null);
-    setQuantities((prev) => {
-      const nextVal = Math.max(0, Math.min(maxAllowed, (prev[tierId] || 0) + delta));
-      const updated = { ...prev, [tierId]: nextVal };
-      const qRes = getQuote(eventId, updated);
-      if (qRes.ok && qRes.data) {
-        setLockedQuoteTotal(qRes.data.totalKobo);
-      }
-      return updated;
-    });
-    setIdempotencyKey(`idem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    setQuantities((prev) => ({ ...prev, [tierId]: Math.max(0, Math.min(maxAllowed, (prev[tierId] ?? 0) + delta)) }));
+    setIdempotencyKey(newIdempotencyKey());
   };
 
   const handleCheckout = () => {
@@ -113,52 +116,36 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
       return;
     }
     if (!currentUser.emailVerifiedAt) {
-      setFeedback({
-        type: 'warning',
-        text: 'Please verify your email via 6-digit OTP before completing checkout (DEC-023).',
-      });
+      setFeedback({ type: 'warning', text: 'Verify your email with the 6-digit code before you check out.' });
       onOpenAuth('verify');
       return;
     }
-    if (!liveQuote || liveQuote.items.length === 0) {
-      setFeedback({ type: 'error', text: 'Select at least one ticket tier.' });
-      return;
-    }
+    if (quoteInput === null || quote === undefined || !quoteReady) return;
 
-    const expected = lockedQuoteTotal ?? liveQuote.totalKobo;
-    const res = createOrder(ev.id, quantities, expected, idempotencyKey);
-    if (!res.ok || !res.data) {
-      if (res.code === 'PRICE_CHANGED') {
-        setFeedback({ type: 'warning', text: res.message });
-        setLockedQuoteTotal(liveQuote.totalKobo);
-        return;
-      }
-      setFeedback({ type: 'error', text: res.message });
-      return;
-    }
-
-    setActiveOrder(res.data);
-    setFeedback({ type: 'success', text: res.message });
-
-    if (res.data.status === 'pending') {
-      const payRes = initiatePayment(res.data.id);
-      if (payRes.ok && payRes.data) {
-        setActiveAttempt(payRes.data);
-        setPaystackModalOpen(true);
-      }
-    }
-  };
-
-  const handleWebhookOutcome = (outcome: 'success' | 'failed' | 'late_success') => {
-    if (!syncedOrder || !activeAttempt) return;
-    const res = processPaystackWebhook(syncedOrder.id, activeAttempt.reference, outcome);
-    setFeedback({
-      type: res.ok ? 'success' : 'error',
-      text: res.message,
-    });
-    if (res.ok || res.code === 'UNFULFILLABLE_LATE_PAYMENT') {
-      setPaystackModalOpen(false);
-    }
+    setFeedback(null);
+    createOrder.mutate(
+      { ...quoteInput, expectedTotalKobo: quote.totalKobo, idempotencyKey },
+      {
+        onSuccess: (created) => {
+          // A retried key can return an order whose hold has already ended.
+          if (created.status !== 'pending' && created.status !== 'confirmed') {
+            setIdempotencyKey(newIdempotencyKey());
+            setFeedback({ type: 'warning', text: 'That reservation has ended. Select Reserve again.' });
+            return;
+          }
+          setOrder(created);
+          if (created.status === 'pending') pay(created.id);
+        },
+        onError: (error) => {
+          if (isPriceChanged(error)) {
+            void quoteQuery.refetch();
+            setFeedback({ type: 'warning', text: 'The price changed. Check the new total, then confirm again.' });
+            return;
+          }
+          setFeedback({ type: 'error', text: errorText(error) });
+        },
+      },
+    );
   };
 
   const formatTimer = (sec: number) => {
@@ -247,18 +234,18 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
         <aside className="lg:col-span-5 lg:sticky lg:top-24 bg-white border border-[#E6E2DC] rounded-lg p-6 space-y-6">
           <div className="flex items-center justify-between border-b border-[#E6E2DC] pb-4">
             <h2 className="font-display text-xl font-bold text-[#161513]">Select Tickets</h2>
-            <span className="text-xs text-[#5C5852] tabular-nums">Max {DEFAULT_PER_ORDER_LIMIT}/order · 20/account</span>
+            <span className="text-xs text-[#5C5852] tabular-nums">Max {DEFAULT_PER_ORDER_LIMIT}/order · {DEFAULT_PER_CUSTOMER_EVENT_LIMIT}/account</span>
           </div>
 
-          {syncedOrder && syncedOrder.status === 'confirmed' ? (
+          {order?.status === 'confirmed' ? (
             <div className="space-y-4">
               <div className="p-4 bg-[#F0FDF4] border border-[#BBF7D0] rounded-md space-y-2 text-[#15803D]">
                 <div className="flex items-center gap-2 font-semibold text-sm">
                   <CheckCircle2 className="w-4 h-4" />
-                  Order Confirmed ({syncedOrder.id})
+                  Order confirmed
                 </div>
                 <p className="text-xs">
-                  {syncedOrder.items.reduce((s, i) => s + i.quantity, 0)} signed QR ticket(s) issued to {currentUser?.name}.
+                  {order.items.reduce((s, i) => s + i.quantity, 0)} signed QR ticket(s) issued to {currentUser?.name}.
                 </p>
               </div>
               <div className="flex gap-3">
@@ -272,10 +259,8 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveOrder(null);
-                    setActiveAttempt(null);
                     setQuantities({});
-                    setFeedback(null);
+                    startOver();
                   }}
                   className="px-4 py-2.5 text-sm font-semibold border border-[#E6E2DC] rounded-md cursor-pointer"
                 >
@@ -283,35 +268,55 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
                 </button>
               </div>
             </div>
-          ) : syncedOrder && syncedOrder.status === 'pending' ? (
+          ) : order?.status === 'pending' ? (
             <div className="space-y-4">
               <div className="p-4 bg-[#FFFBEB] border border-[#FDE68A] rounded-md space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-[#92400E]">
-                  <span>Inventory Held</span>
-                  <span className="font-mono tabular-nums">Expires in {formatTimer(countdownSec)}</span>
+                  <span>{secondsLeft > 0 ? 'Tickets held for you' : 'Hold expired'}</span>
+                  {secondsLeft > 0 && (
+                    <span className="font-mono tabular-nums">Expires in {formatTimer(secondsLeft)}</span>
+                  )}
                 </div>
-                <p className="text-xs text-[#92400E]">
-                  Order {syncedOrder.id} · Total {formatNaira(syncedOrder.totalKobo)}
-                </p>
+                <p className="text-xs text-[#92400E]">Total {formatNaira(order.totalKobo)}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPaystackModalOpen(true)}
-                className="w-full py-2.5 text-sm font-semibold bg-[#B45309] hover:bg-[#92400E] text-white rounded-md cursor-pointer"
-              >
-                Open Paystack Checkout
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  cancelPendingOrder(syncedOrder.id);
-                  setActiveOrder(null);
-                  setActiveAttempt(null);
-                }}
-                className="w-full py-2 text-xs font-semibold text-[#5C5852] hover:text-[#161513] border border-[#E6E2DC] rounded-md cursor-pointer"
-              >
-                Cancel Hold &amp; Release Tickets
-              </button>
+              {feedback && (
+                <p role="alert" className="text-xs text-[#B91C1C]">
+                  {feedback.text}
+                </p>
+              )}
+              {secondsLeft > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => pay(order.id)}
+                    className="w-full py-2.5 text-sm font-semibold bg-[#B45309] hover:bg-[#92400E] disabled:opacity-45 text-white rounded-md cursor-pointer"
+                  >
+                    {payOrder.isPending ? 'Opening Paystack…' : 'Pay with Paystack'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      cancelOrder.mutate(order.id, {
+                        onSuccess: startOver,
+                        onError: (error) => setFeedback({ type: 'error', text: errorText(error) }),
+                      })
+                    }
+                    className="w-full py-2 text-xs font-semibold text-[#5C5852] hover:text-[#161513] border border-[#E6E2DC] rounded-md disabled:opacity-45 cursor-pointer"
+                  >
+                    Cancel Hold &amp; Release Tickets
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={startOver}
+                  className="w-full py-2.5 text-sm font-semibold bg-[#121210] text-white rounded-md cursor-pointer"
+                >
+                  Start again
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -369,21 +374,21 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
                 <div className="flex items-center justify-between text-[#5C5852]">
                   <span>Ticket Subtotal ({totalSelectedQty})</span>
                   <span className="font-mono tabular-nums">
-                    {formatNaira(liveQuote?.subtotalKobo ?? 0)}
+                    {formatNaira(quote?.subtotalKobo ?? 0)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[#5C5852]">
                   <span>
-                    Platform Fee ({liveQuote?.subtotalKobo ? `${activeFeeConfig.percentageBasisPoints / 100}%` : '₦0 on free'})
+                    Platform Fee ({quote?.subtotalKobo ? `${quote.feePercentageBps / 100}%` : '₦0 on free'})
                   </span>
                   <span className="font-mono tabular-nums">
-                    {formatNaira(liveQuote?.feeKobo ?? 0)}
+                    {formatNaira(quote?.feeKobo ?? 0)}
                   </span>
                 </div>
                 <div className="pt-2 border-t border-[#E6E2DC] flex items-center justify-between font-semibold text-[#161513]">
                   <span>Total Payable</span>
                   <span className="font-mono text-base tabular-nums">
-                    {formatNaira(liveQuote?.totalKobo ?? 0)}
+                    {formatNaira(quote?.totalKobo ?? 0)}
                   </span>
                 </div>
               </div>
@@ -392,14 +397,19 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
                 Pre-purchase disclosure: In the event of organizer cancellation or rescheduling, the ticket face value is refundable, while the platform fee is non-refundable per agreed policy (subject to applicable Nigerian law).
               </p>
 
+              {quoteQuery.isError && quoteInput !== null && (
+                <p role="alert" className="text-xs text-[#B91C1C]">
+                  {errorText(quoteQuery.error)}
+                </p>
+              )}
+
               {feedback && (
                 <div
+                  role="alert"
                   className={`p-3 text-xs rounded border ${
                     feedback.type === 'error'
                       ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-                      : feedback.type === 'warning'
-                        ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
-                        : 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                      : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
                   }`}
                 >
                   {feedback.text}
@@ -408,80 +418,25 @@ export const EventDetailCheckout: React.FC<EventDetailCheckoutProps> = ({
 
               <button
                 type="button"
-                disabled={ev.status !== 'published' || totalSelectedQty === 0}
+                disabled={ev.status !== 'published' || totalSelectedQty === 0 || busy || (currentUser?.emailVerifiedAt != null && !quoteReady)}
                 onClick={handleCheckout}
                 className="w-full py-3 text-sm font-semibold text-white bg-[#B45309] hover:bg-[#92400E] disabled:opacity-45 rounded-md transition-colors cursor-pointer flex items-center justify-center gap-2"
               >
                 <Lock className="w-4 h-4" />
-                {!currentUser
+                {busy
+                  ? 'Reserving…'
+                  : !currentUser
                   ? 'Sign In to Checkout'
                   : !currentUser.emailVerifiedAt
                     ? 'Verify Email OTP to Checkout'
-                    : liveQuote && liveQuote.totalKobo === 0
+                    : quote?.totalKobo === 0
                       ? 'Confirm Free Order'
-                      : `Reserve & Pay ${formatNaira(liveQuote?.totalKobo ?? 0)}`}
+                      : `Reserve & Pay ${formatNaira(quote?.totalKobo ?? 0)}`}
               </button>
             </>
           )}
         </aside>
       </div>
-
-      {/* Paystack Hosted Checkout Sandbox Modal */}
-      {paystackModalOpen && syncedOrder && activeAttempt && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Paystack Checkout Simulation"
-        >
-          <div className="bg-white border border-[#E6E2DC] rounded-lg max-w-md w-full p-6 space-y-5">
-            <div className="flex items-center justify-between border-b border-[#E6E2DC] pb-3">
-              <div>
-                <p className="text-xs font-mono text-[#5C5852]">Paystack Merchant-of-Record Sandbox</p>
-                <h3 className="font-display text-lg font-bold text-[#161513] mt-0.5">
-                  {formatNaira(syncedOrder.totalKobo)}
-                </h3>
-              </div>
-              <span className="text-xs font-mono text-[#5C5852]">{activeAttempt.reference}</span>
-            </div>
-
-            <p className="text-xs text-[#5C5852] leading-relaxed">
-              Paystack collects full checkout proceeds into the central platform account and dispatches an HMAC-SHA512 signed <code className="font-mono">charge.success</code> webhook for server verification.
-            </p>
-
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                onClick={() => handleWebhookOutcome('success')}
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-md cursor-pointer"
-              >
-                Simulate Successful Payment &amp; Webhook
-              </button>
-              <button
-                type="button"
-                onClick={() => handleWebhookOutcome('failed')}
-                className="w-full py-2.5 text-xs font-semibold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] hover:bg-[#FEE2E2] rounded-md cursor-pointer"
-              >
-                Simulate Bank Decline (Failed Payment)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleWebhookOutcome('late_success')}
-                className="w-full py-2.5 text-xs font-semibold text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] hover:bg-[#FEF3C7] rounded-md cursor-pointer"
-              >
-                Simulate Late Payment After Hold Expiry (DEC-022)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaystackModalOpen(false)}
-                className="w-full py-2 text-xs font-medium text-[#5C5852] hover:text-[#161513] cursor-pointer"
-              >
-                Return to Order Summary
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

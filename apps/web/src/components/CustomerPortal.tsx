@@ -3,7 +3,7 @@ import { QrCode, Receipt, LifeBuoy, UserX, ShieldAlert, CheckCircle2 } from 'luc
 import { useCurrentUser } from '../api/auth';
 import { errorText } from '../api/client';
 import { useClaimRescheduleRefund, useCreateSupportCase, useDeleteAccount, useMyOrders, useMyTickets, useSupportCases } from '../api/portal';
-import { formatDateTime, formatNaira, formatShortDate } from '../lib/money';
+import { formatDateTime, formatNaira, formatShortDate } from '@360events/shared';
 import { QrCodeGraphic } from './QrCodeGraphic';
 
 interface CustomerPortalProps {

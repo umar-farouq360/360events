@@ -3,7 +3,7 @@ import { QrCode, CheckCircle2, XCircle, LogOut } from 'lucide-react';
 import { ApiError, errorText } from '../api/client';
 import { usePublicEvents } from '../api/events';
 import { useCheckIn, useScannerLogin, type ScannerSession } from '../api/scanner';
-import { formatDateTime } from '../lib/money';
+import { formatDateTime } from '@360events/shared';
 
 interface ScanEntry {
   id: number;

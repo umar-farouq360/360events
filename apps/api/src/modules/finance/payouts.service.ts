@@ -323,20 +323,18 @@ export class PayoutsService {
   async disburse(payoutId: string): Promise<'paid' | 'pending' | 'failed' | 'skipped' | 'outcome_unknown'> {
     const [payout] = await this.db.select().from(payouts).where(eq(payouts.id, payoutId)).limit(1);
     if (payout === undefined || payout.status !== 'processing' || payout.transferRef !== null) return 'skipped';
+    // Unique per approval, so an admin retry after a failure is a fresh transfer, while a duplicated job for the SAME
+    // approval reuses the reference and Paystack refuses to pay it twice. (Paystack limit: 50 chars, lowercase.)
+    const reference = `po-${payout.id.replaceAll('-', '')}-${(payout.approvedAt?.getTime() ?? 0).toString(36)}`;
+    const payments = this.deps.providers.payments;
     if (await this.activeHold(this.db, payout.organizerId, payout.eventId)) {
-      // A hold placed after approval stops the transfer before any money moves; the ledger posting is reversed by the failure path.
-      await this.markFailed(payoutId, 'Balance placed on hold after approval.');
-      return 'failed';
+      return this.stopHeldTransfer(payoutId, reference);
     }
     const bank = await this.bankDetails(payout.organizerId);
     if (bank === undefined) {
       await this.markFailed(payoutId, 'Organizer has no approved bank details.');
       return 'failed';
     }
-    // Unique per approval, so an admin retry after a failure is a fresh transfer, while a duplicated job for the SAME
-    // approval reuses the reference and Paystack refuses to pay it twice. (Paystack limit: 50 chars, lowercase.)
-    const reference = `po-${payout.id.replaceAll('-', '')}-${(payout.approvedAt?.getTime() ?? 0).toString(36)}`;
-    const payments = this.deps.providers.payments;
 
     try {
       const { recipientCode } = await payments.createTransferRecipient({ name: bank.resolvedAccountName, accountNumber: bank.accountNumber, bankCode: bank.bankCode });
@@ -358,6 +356,25 @@ export class PayoutsService {
         return 'failed';
       }
     }
+  }
+
+  /**
+   * A hold placed after approval stops the transfer, and the failure path reverses the ledger posting.
+   * A retried job may already have sent the money and crashed before saving the reference, so Paystack
+   * is asked first: reversing a sent transfer would let an admin pay the same money twice.
+   */
+  private async stopHeldTransfer(payoutId: string, reference: string): Promise<'paid' | 'pending' | 'failed' | 'outcome_unknown'> {
+    try {
+      const sent = await this.deps.providers.payments.verifyTransfer(reference);
+      await this.db.update(payouts).set({ transferRef: reference }).where(eq(payouts.id, payoutId));
+      return this.applyTransferStatus(payoutId, sent.status);
+    } catch (error: unknown) {
+      const notFound = error instanceof PaystackError && (error.providerStatus === 404 || error.providerStatus === 400);
+      // Without a definite answer the payout stays processing; reconciliation queues it again.
+      if (!notFound) return 'outcome_unknown';
+    }
+    await this.markFailed(payoutId, 'Balance placed on hold after approval.');
+    return 'failed';
   }
 
   private async applyTransferStatus(payoutId: string, status: string): Promise<'paid' | 'pending' | 'failed'> {
